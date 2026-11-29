@@ -421,13 +421,18 @@ public:
     capabilities = fetch_runnable_spec_descriptors(service_wait_timeout_sec_);
   }
 
+  std::vector<fabric::capability::Descriptor> get_validation_capabilities()
+  {
+    return fetch_runnable_spec_descriptors(service_wait_timeout_sec_, true);
+  }
+
   std::vector<fabric::capability::Descriptor> get_validation_capabilities(int timeout_sec)
   {
     if (timeout_sec <= 0)
     {
       throw fabric::fabric_exception("Validation discovery timeout must be positive");
     }
-    return fetch_runnable_spec_descriptors(timeout_sec);
+    return fetch_runnable_spec_descriptors(timeout_sec, true);
   }
 
   /**
@@ -827,9 +832,10 @@ protected:
     return runnable_specs;
   }
 
-  std::vector<fabric::capability::Descriptor> fetch_runnable_spec_descriptors(int timeout_sec)
+  std::vector<fabric::capability::Descriptor> fetch_runnable_spec_descriptors(int timeout_sec, bool include_generic = false)
   {
     auto request = std::make_shared<GetRunnableSpecs::Request>();
+    request->include_generic = include_generic;
     auto future = get_runnable_specs_client_->async_send_request(request);
     std::shared_ptr<GetRunnableSpecs::Response> response;
     if (timeout_sec < 0)

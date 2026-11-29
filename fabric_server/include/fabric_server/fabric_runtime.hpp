@@ -902,7 +902,7 @@ private:
         setCurrentPlanStatus(fabric::plan::Status::VALIDATING);
 
         capability_list_.clear();
-        capability_client_->getRunnableSpecs(capability_list_);
+        capability_list_ = capability_client_->get_validation_capabilities();
       }
       catch (const fabric::fabric_exception& e)
       {

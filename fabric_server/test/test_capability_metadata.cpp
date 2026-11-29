@@ -34,13 +34,14 @@ protected:
     executor_.remove_node(node_);
   }
 
-  void serve(const capabilities2_msgs::srv::GetRunnableSpecs::Response & response)
+  void serve(const capabilities2_msgs::srv::GetRunnableSpecs::Response & response,
+    const capabilities2_msgs::srv::GetRunnableSpecs::Response & validation_response = {})
   {
     service_ = node_->create_service<capabilities2_msgs::srv::GetRunnableSpecs>(
       "/capabilities/get_runnable_specs",
-      [response](const capabilities2_msgs::srv::GetRunnableSpecs::Request::SharedPtr,
+      [response, validation_response](const capabilities2_msgs::srv::GetRunnableSpecs::Request::SharedPtr request,
       capabilities2_msgs::srv::GetRunnableSpecs::Response::SharedPtr result) {
-        *result = response;
+        *result = request->include_generic ? validation_response : response;
       });
     executor_thread_ = std::thread([this]() {executor_.spin();});
   }
@@ -51,6 +52,31 @@ protected:
   std::thread executor_thread_;
   rclcpp::Service<capabilities2_msgs::srv::GetRunnableSpecs>::SharedPtr service_;
 };
+
+TEST_F(CapabilityMetadataTest, RequestsGenericProvidersOnlyForPlanValidation)
+{
+  capabilities2_msgs::srv::GetRunnableSpecs::Response discovery;
+  capabilities2_msgs::msg::RunnableSpec specialized;
+  specialized.spec = "interface: {name: demo/Specialized}\nprovider: {name: demo/SpecializedProvider}";
+  discovery.index_of_specs.push_back("demo/Specialized|demo/SpecializedProvider");
+  discovery.runnable_specs.push_back(specialized);
+  auto validation = discovery;
+  capabilities2_msgs::msg::RunnableSpec generic;
+  generic.spec = "interface: {name: demo/Generic}\nprovider: {name: demo/GenericProvider}";
+  validation.index_of_specs.push_back("demo/Generic|demo/GenericProvider");
+  validation.runnable_specs.push_back(generic);
+  serve(discovery, validation);
+
+  std::vector<fabric::capability::Descriptor> capabilities;
+  client_.getRunnableSpecs(capabilities);
+  ASSERT_EQ(capabilities.size(), 1u);
+  EXPECT_EQ(capabilities.front().interface_name, "demo/Specialized");
+  const auto explicit_catalog = client_.get_validation_capabilities(5);
+  ASSERT_EQ(explicit_catalog.size(), 2u);
+  EXPECT_EQ(explicit_catalog.back().interface_name, "demo/Generic");
+  EXPECT_EQ(explicit_catalog.back().provider_name, "demo/GenericProvider");
+  EXPECT_EQ(client_.get_validation_capabilities().size(), 2u);
+}
 
 TEST_F(CapabilityMetadataTest, CollectsRunnableSpecsAsNativeDescriptors)
 {
