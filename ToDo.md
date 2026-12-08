@@ -126,6 +126,40 @@ Ownership rules: capabilities2 owns capability facts and event history. Fabric m
 - [ ] Validate Fabric resource attribution, shared processes, and terminal samples. LaunchRunner currently uses provider/interface references, not a unique execution identity; do not infer attribution from them alone.
 - [ ] Validate full model-backed and hardware workflows when authorized.
 
+### Completion-Only And Parity Procedure
+
+These are pending integration steps, not evidence that the completion-only plan
+has executed or that Supervisor can be retired:
+
+1. Use an isolated ROS domain, HOME, working directory, and fresh databases.
+	Source the rebuilt workspace, use the existing harmless completion-only plan,
+	and exclude robot drivers, motion commands, external model services, and paid
+	inference. Record the selected config, package revisions, and logs.
+2. Inspect the configured knowledge-core and model service interfaces and make
+	local stubs return valid, deterministic responses for every request used by
+	initialization, including tokenization. Match the actual service types and
+	response shape; record any additional calls instead of assuming empty
+	responses are successful.
+3. Start the unified Fabric launch once, including its capabilities server and
+	proxy, with the isolated configuration and stubs. Distinguish readiness from
+	subsequent knowledge-core initialization and verify both before submission.
+4. Submit the completion-only plan through normal dispatch. Observe its plan ID,
+	bond, capability acquisition, trigger, completion, terminal status, and
+	cleanup; assert no robot capability or unintended launch was started. Test
+	shutdown and retain logs. Loading or validating the plan alone does not pass.
+5. Add fault cases for failed initialization, acquisition/trigger failure,
+	cancellation, persistence retry, and repeated terminal events. Verify each
+	execution has exactly one durable terminal outcome and correct plan/instance
+	correlation; do not discard evidence after a failed write.
+6. Compare execution status, events, logs, related nodes, battery intervals,
+	resource samples and stop-safety decisions against agreed Supervisor behavior.
+	Identify gaps and missing telemetry explicitly, including external/edge-owned
+	processes and missing or stale battery samples. Verify actual execution and
+	authorized hardware separately; simulated success is not hardware parity.
+7. Audit external Supervisor consumers and complete the above evidence gates
+	before retirement. Separately configure a real model backend and test
+	generation, scoring, and feedback end to end when available and authorized.
+
 ## Deferred Analysis
 
 - [ ] Compare detailed versus community retrieval prompts.

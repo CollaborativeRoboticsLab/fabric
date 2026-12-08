@@ -20,10 +20,12 @@ callbacks and workers individually; do not replace threads merely to eliminate
 	The XML parser has mutable instance state.
 - The active adapter is `fabric_server/include/fabric_server/fabric_server.hpp`.
 	The older `server.hpp` is not used by the standalone server or component.
-- `FabricRuntime::validatePlan()` is currently an uncommitted, incomplete
-	implementation: the active adapter does not expose `/fabric/plan/validate`,
-	and concurrency and shutdown safety have not been established. Preserve and
-	evaluate this work rather than assuming it is a finished service.
+- The committed active adapter exposes `/fabric/plan/validate` through a
+	synchronous callback. `FabricRuntime::validatePlan()` parses the request,
+	obtains validation descriptors including generic pairs, and runs configured
+	validators without dispatching the plan. Parser calls and validator access
+	are serialized; bounded concurrency, executor starvation, shutdown safety,
+	and end-to-end GUI integration remain to be established.
 - Startup capability discovery now observes client shutdown cancellation.
 - The GUI's runnable-spec parser and fixtures match the current
 	`interface_name|provider_name` index contract.
@@ -50,9 +52,9 @@ callbacks and workers individually; do not replace threads merely to eliminate
 	them unless their contract permits concurrent use. Keep plugin loaders and
 	instances alive for the full duration of in-flight operations.
 
-3. **Implement the active validation service.** Wire `/fabric/plan/validate` in
-	 the active adapter and adapt the partial runtime method to the chosen ownership
-	 model. Parse the submitted XML, retrieve runnable descriptors, and invoke the
+3. **Harden the active validation service.** Adapt the existing service and
+	 runtime method to the chosen ownership and scheduling model. Parse the
+	 submitted XML, retrieve runnable descriptors, and invoke the
 	 configured validators without enqueueing, dispatching, bonding, using,
 	 connecting or triggering capabilities. Return `completed=true, valid=false`
 	 for parse or validation rejection; return `completed=false, valid=false` for
@@ -110,7 +112,7 @@ callbacks and workers individually; do not replace threads merely to eliminate
 
 ## Suggested Delivery Order
 
-Land the contract and lifecycle decisions first, then isolated parsing and the
-active validation service with focused tests. Follow with individually audited
+Land the contract and lifecycle decisions first, then isolated parsing and
+harden the active validation service with focused tests. Follow with individually audited
 callback groups and worker changes; keep the larger execution/generation
 state-machine redesign separate unless it is required to meet the service goals.
