@@ -506,6 +506,7 @@ public:
   {
     requireExperience();
     std::lock_guard<std::mutex> lock(generation_operation_mutex_);
+    collect_capabilities_if_needed();
     stampPlanningRequest(request);
     PlanningResult result;
     result.candidates.push_back(
@@ -1652,6 +1653,7 @@ private:
   /** @brief Generate candidates and apply validation-driven refinement up to the retry limit. */
   std::vector<PlanningResult> generateAndValidateCandidatePlans(const PlanningRequest& request)
   {
+    collect_capabilities_if_needed();
     // Generate the initial planning result using the planner plugin.
     PlanningResult planning_result = planner_plugin_->plan(request, capabilities_, *core_plugin_, *parsing_plugin_);
     std::vector<PlanningResult> generation_results;
