@@ -69,11 +69,22 @@ This policy is evaluated after candidate parsing and validation. When all candid
 GraphRAG parameter-flow retrieval settings now live under `KnowledgeCoreGraphRag.edge.parameter`.
 Configurations using `fabric::CoreGraphRag` or `fabric::GraphKnowledgeCore` must use
 `fabric::KnowledgeCoreGraphRag` and rename the `CoreGraphRag` parameter section to
-`KnowledgeCoreGraphRag`. The existing `core_graphrag.sqlite3` database remains unchanged.
+`KnowledgeCoreGraphRag`. By default the database is now
+`$ROS_HOME/fabric_experience.sqlite`, or `$HOME/.ros/fabric_experience.sqlite`
+when `ROS_HOME` is unset. Set `experience.database_path` before startup to use
+another location. Existing `core_graphrag.sqlite3` files are not moved or
+automatically loaded; select one explicitly to continue using it.
 Core model, embedding, and clustering settings previously under `core_graphrag.*` and
 `graph_rag.*` now use `experience.KnowledgeCoreGraphRag.*` and
 `experience.KnowledgeCoreGraphRag.graph.*`, respectively. Planner, scorer, estimator,
 and Experience validator settings are likewise prefixed with `experience.` on the ROS node.
+
+`experience.services.expose_export` defaults to `false`. Enabling it exposes
+the entire database and supported prompt-audit and generated-plan artifacts
+through the instance-bound `experience.services.get_export` endpoint. Artifact
+exposure must also be enabled. These switches do not authenticate clients;
+configure deployment-level ROS security and access policies before enabling
+export.
 
 | Parameter | Description | Current Default / Notes |
 | --- | --- | --- |

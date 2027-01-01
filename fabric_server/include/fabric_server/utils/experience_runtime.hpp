@@ -1,8 +1,16 @@
 #pragma once
 
+#include <cerrno>
+#include <cstdlib>
 #include <filesystem>
+#include <optional>
 #include <string>
+#include <system_error>
+#include <vector>
 
+#include <unistd.h>
+
+#include <nlohmann/json.hpp>
 #include <rclcpp/rclcpp.hpp>
 
 namespace fabric::server::experience_runtime
@@ -40,6 +48,103 @@ inline std::string validationParameterName(const bool use_experience)
 inline bool hasPersistedCoreDb(const std::filesystem::path & core_db_path)
 {
   return std::filesystem::exists(core_db_path);
+}
+
+inline std::optional<std::filesystem::path> plannerPromptAuditPath(
+  const rclcpp::Node & node, const std::string & planner_plugin_name)
+{
+  bool persist_audit = false;
+  std::string audit_directory;
+  if (planner_plugin_name == "fabric::PlanningPlugin" &&
+    node.get_parameter("experience.PlanningPlugin.persist_prompt_audit",
+      persist_audit) && persist_audit &&
+    node.get_parameter("experience.PlanningPlugin.prompt_audit_dir",
+      audit_directory) && !audit_directory.empty())
+  {
+    return std::filesystem::path(audit_directory);
+  }
+  return std::nullopt;
+}
+
+inline nlohmann::json guiProfileDefaults(
+  const std::string & core_plugin_name, const std::filesystem::path & core_db_path,
+  const std::string & planner_plugin_name, const std::optional<std::filesystem::path> & audit_path,
+  const std::filesystem::path & generated_plans_path)
+{
+  nlohmann::json document = nlohmann::json::object();
+  if (isKnowledgeCoreGraphRagPlugin(core_plugin_name)) {
+    document["database"] = std::filesystem::absolute(core_db_path).lexically_normal().string();
+  }
+  if (planner_plugin_name == "fabric::PlanningPlugin" && audit_path && !audit_path->empty()) {
+    document["prompt_audit"] = std::filesystem::absolute(*audit_path).lexically_normal().string();
+  }
+  document["generated_plans"] =
+    std::filesystem::absolute(generated_plans_path).lexically_normal().string();
+  return document;
+}
+
+inline void writeGuiProfileDefaults(
+  const std::filesystem::path & path,
+  const nlohmann::json & document)
+{
+  const char * config_home = std::getenv("XDG_CONFIG_HOME");
+  const char * home = std::getenv("HOME");
+  const std::filesystem::path config_root = config_home && *config_home ?
+    std::filesystem::path(config_home) : (home &&
+    *home ? std::filesystem::path(home) / ".config" : std::filesystem::path());
+  if (!config_root.empty() && config_root.is_absolute() &&
+    std::filesystem::weakly_canonical(path) ==
+    std::filesystem::weakly_canonical(config_root / "fabric_gui" / "profile.yaml"))
+  {
+    throw std::invalid_argument("GUI defaults output must not overwrite the saved GUI profile");
+  }
+  if (document.contains("database") && document.at("database").is_string()) {
+    const auto database = document.at("database").get<std::string>();
+    for (const auto & suffix : {"", "-wal", "-shm", "-journal"}) {
+      if (std::filesystem::weakly_canonical(path) ==
+        std::filesystem::weakly_canonical(database + suffix))
+      {
+        throw std::invalid_argument(
+            "GUI defaults output must not overwrite the experience database or its sidecars");
+      }
+    }
+  }
+  const std::string data = document.dump(2) + "\n";
+  const std::string pattern = path.string() + ".tmp.XXXXXX";
+  std::vector<char> temporary(pattern.begin(), pattern.end());
+  temporary.push_back('\0');
+  int descriptor = ::mkstemp(temporary.data());
+  if (descriptor < 0) {
+    throw std::system_error(errno, std::generic_category(),
+        "Could not create GUI defaults temporary file");
+  }
+  try {
+    std::size_t offset = 0;
+    while (offset < data.size()) {
+      const auto count = ::write(descriptor, data.data() + offset, data.size() - offset);
+      if (count < 0 && errno == EINTR) {
+        continue;
+      }
+      if (count <= 0) {
+        throw std::system_error(count < 0 ? errno : EIO, std::generic_category(),
+            "Could not write GUI defaults");
+      }
+      offset += static_cast<std::size_t>(count);
+    }
+    if (::close(descriptor) != 0) {
+      descriptor = -1;
+      throw std::system_error(errno, std::generic_category(), "Could not close GUI defaults");
+    }
+    descriptor = -1;
+    std::filesystem::rename(temporary.data(), path);
+  } catch (...) {
+    if (descriptor >= 0) {
+      ::close(descriptor);
+    }
+    std::error_code error;
+    std::filesystem::remove(temporary.data(), error);
+    throw;
+  }
 }
 
 inline void removePersistedCoreDbIfSupported(

@@ -35,8 +35,7 @@ public:
   {
     auto qos = rclcpp::QoS(rclcpp::KeepLast(100)).best_effort();
     diagnostics_subscriber_ = node_->create_subscription<diagnostic_msgs::msg::DiagnosticArray>(
-      monitor_topic_, qos,
-      std::bind(&RosDiagnosticsMonitor::diagnosticsCallback, this, std::placeholders::_1));
+        monitor_topic_, qos, std::bind(&RosDiagnosticsMonitor::diagnosticsCallback, this, std::placeholders::_1));
 
     monitoring_active_ = true;
     monitor_thread_ = std::thread(&RosDiagnosticsMonitor::monitoring_function, this);
@@ -109,10 +108,8 @@ protected:
   }
 
 private:
-  std::string summarizeDiagnostics(
-    const std::string& component_name,
-    const DiagnosticData& diagnostics,
-    MonitoringStatus status) const
+  std::string summarizeDiagnostics(const std::string& component_name, const DiagnosticData& diagnostics,
+                                   MonitoringStatus status) const
   {
     if (!analysis_plugin_)
     {
@@ -125,24 +122,29 @@ private:
     appendLines("ERROR", diagnostics.error, user_prompt);
     appendLines("STALE", diagnostics.stale, user_prompt);
 
-    auto response = analysis_plugin_->prompt(LlmPromptRequest{
-      "Summarize the operational condition of this ROS 2 component from the provided diagnostics in one or two sentences.",
-      user_prompt,
-      "",
-      model_family_,
-      model_,
-      false,
-      false,
-      false,
-      false,
-    });
-
-    if (!response.success || response.response.empty())
+    try
     {
-      return fallbackSummary(component_name, diagnostics, status);
+      auto response = analysis_plugin_->prompt(LlmPromptRequest{
+          "Summarize the operational condition of this ROS 2 component from the provided diagnostics in one or two "
+          "sentences.",
+          user_prompt,
+          "",
+          model_family_,
+          model_,
+          false,
+          false,
+          false,
+          false,
+      });
+      if (response.success && !response.response.empty())
+      {
+        return response.response;
+      }
     }
-
-    return response.response;
+    catch (...)
+    {
+    }
+    return fallbackSummary(component_name, diagnostics, status) + " Analysis unavailable.";
   }
 
   static void appendLines(const std::string& label, const std::vector<std::string>& messages, std::string& out)
@@ -153,14 +155,16 @@ private:
     }
   }
 
-  static std::string fallbackSummary(const std::string& component_name, const DiagnosticData& diagnostics, MonitoringStatus status)
+  static std::string fallbackSummary(const std::string& component_name, const DiagnosticData& diagnostics,
+                                     MonitoringStatus status)
   {
     const size_t warning_count = diagnostics.warn.size();
     const size_t error_count = diagnostics.error.size() + diagnostics.stale.size();
-    const char* status_label = status == MonitoringStatus::FAULTY ? "faulty" :
-      (status == MonitoringStatus::SUSPICIOUS ? "showing warnings" : "nominal");
+    const char* status_label = status == MonitoringStatus::FAULTY ?
+                                   "faulty" :
+                                   (status == MonitoringStatus::SUSPICIOUS ? "showing warnings" : "nominal");
     return component_name + " is " + status_label + "; warnings=" + std::to_string(warning_count) +
-      ", errors=" + std::to_string(error_count) + ".";
+           ", errors=" + std::to_string(error_count) + ".";
   }
 
   void diagnosticsCallback(const diagnostic_msgs::msg::DiagnosticArray::ConstSharedPtr& msg)

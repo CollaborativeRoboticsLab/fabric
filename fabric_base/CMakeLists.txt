@@ -13,6 +13,7 @@ endif()
 # find dependencies
 find_package(ament_cmake REQUIRED)
 find_package(rclcpp REQUIRED)
+find_package(rcl_interfaces REQUIRED)
 find_package(pluginlib REQUIRED)
 
 include_directories(
@@ -24,5 +25,6 @@ install(DIRECTORY include/
 )
 
 ament_export_include_directories(include)
+ament_export_dependencies(rcl_interfaces)
 
 ament_package()

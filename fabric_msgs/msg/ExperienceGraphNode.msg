@@ -1,0 +1,9 @@
+string id
+string name
+string provider
+string descriptions
+int32 type
+bool has_projection
+int32 level
+int32 cluster_id
+string feature_vector

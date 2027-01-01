@@ -4,24 +4,28 @@ This document covers the evaluation-facing loop around Experience scoring: inspe
 
 The goal is not to restate the full planning architecture. Instead, this page focuses on the operational path used after candidate selection, when you want to understand why a plan was chosen and how to feed execution outcomes back into later evaluation.
 
+Run online examples only against a reviewed, authorized Fabric instance. Scoring
+and validation plugins may have side effects; feedback and epoch commands write
+data. Use isolated endpoints and disposable data for testing.
+
 ## Inspect Selected Plan Explanations
 
 After sourcing the workspace, you can inspect the stored explanation for a selected plan with:
 
 ```bash
-ros2 run experience_server get_plan_score_explanation.py <planning_request_id> <candidate_plan_id> <graph_hash>
+ros2 run fabric_server get_plan_score_explanation.py <planning_request_id> <candidate_plan_id> <graph_hash>
 ```
 
 To drill down to a specific runner node inside that selected plan:
 
 ```bash
-ros2 run experience_server get_plan_score_explanation.py <planning_request_id> <candidate_plan_id> <graph_hash> --candidate-node-id runner_1
+ros2 run fabric_server get_plan_score_explanation.py <planning_request_id> <candidate_plan_id> <graph_hash> --candidate-node-id runner_1
 ```
 
 When you want a headless persisted-data check before bringing the ROS service path into the loop, you can verify one stored explanation row directly from SQLite:
 
 ```bash
-ros2 run experience_server verify_plan_score_explanation.py \
+ros2 run fabric_server verify_plan_score_explanation.py \
 	/path/to/core_graphrag.sqlite3 \
 	<planning_request_id> \
 	<candidate_plan_id> \
@@ -32,7 +36,7 @@ ros2 run experience_server verify_plan_score_explanation.py \
 For broader offline review across saved requests, combine that explanation verification step with:
 
 ```bash
-ros2 run experience_inspector run_offline_functional_workflow.py \
+ros2 run fabric_gui run_offline_functional_workflow.py \
 	--db-path /path/to/core_graphrag.sqlite3 \
 	--audit-root /path/to/planner_prompt_audit \
 	--feedback-root /path/to/feedback_root
@@ -47,10 +51,10 @@ The full request-to-explanation lifecycle is shown in [Implementation Pipeline](
 After sourcing the workspace, you can score a saved Fabric XML plan against the currently running Experience server without dispatching it for execution:
 
 ```bash
-ros2 run experience_server replay_plan_score.py "pick up the object and place it on the table" /path/to/plan.xml
+ros2 run fabric_server replay_plan_score.py "pick up the object and place it on the table" /path/to/plan.xml
 ```
 
-This calls the `experience/plan/score` service, which parses the supplied XML, runs the normal Experience validation and RAPFS scoring path, and returns a `PlanScoreExplanation`-shaped response entirely in memory. It does not submit the plan to Fabric, does not wait for Fabric runtime telemetry, and does not require any execution feedback.
+This calls `/fabric/experience/score`, which parses the supplied XML, runs the configured Experience validation and scoring path, and returns a score response. The script does not submit the plan or wait for execution feedback; configured plugins can still have side effects.
 
 The replay script accepts two optional flags that are only for experiment bookkeeping:
 
@@ -68,7 +72,7 @@ In other words, omitting `--epoch` and `--snapshot-out` does not fall back to an
 Example with snapshot capture:
 
 ```bash
-ros2 run experience_server replay_plan_score.py \
+ros2 run fabric_server replay_plan_score.py \
 	"pick up the object and place it on the table" \
 	/path/to/plan.xml \
 	--epoch epoch_2026q3 \
@@ -78,7 +82,7 @@ ros2 run experience_server replay_plan_score.py \
 Example without any bookkeeping flags:
 
 ```bash
-ros2 run experience_server replay_plan_score.py \
+ros2 run fabric_server replay_plan_score.py \
 	"pick up the object and place it on the table" \
 	/path/to/plan.xml
 ```
@@ -88,7 +92,7 @@ ros2 run experience_server replay_plan_score.py \
 After sourcing the workspace, you can attach an external outcome label and optional human judgement to a selected plan with:
 
 ```bash
-ros2 run experience_server record_plan_feedback.py <planning_request_id> <candidate_plan_id> <graph_hash> success --terminal-success --human-judgement "operator confirmed goal completion"
+ros2 run fabric_server record_plan_feedback.py <planning_request_id> <candidate_plan_id> <graph_hash> success --terminal-success --human-judgement "operator confirmed goal completion"
 ```
 
 The service merges that feedback onto any existing selected-plan score row, preserving previously stored score components, versions, and Fabric-derived execution metrics.
@@ -96,14 +100,14 @@ The service merges that feedback onto any existing selected-plan score row, pres
 For batch-oriented evaluation harnesses, you can submit a JSON or JSONL file of feedback records with:
 
 ```bash
-ros2 run experience_server ingest_plan_feedback.py feedback.jsonl
+ros2 run fabric_server ingest_plan_feedback.py feedback.jsonl
 ```
 
 Each record should include `planning_request_id`, `candidate_plan_id`, `graph_hash`, and `terminal_outcome`, with optional versions, timestamps, and `human_judgement` fields.
 
 The repository root already includes a runnable sample at `feedback.jsonl`, so from this checkout you can use the command above directly as an evaluation-harness smoke test.
 
-For operator-in-the-loop runs, the Experience server now also writes a per-execution `user_feedback.json` file every time a plan is successfully selected. By default this is stored under `~/.ros/experience_server/user_feedback/<execution_uuid>/user_feedback.json`, with `planning_request_id` used as the directory key when no execution UUID is supplied.
+For operator-in-the-loop runs, Fabric also writes a per-execution `user_feedback.json` file when a plan is successfully selected. Unless `experience.user_feedback_root_dir` is configured, the root is `user_feedback` under the server's working directory. The execution UUID is used as the directory key, or `planning_request_id` when no execution UUID is supplied.
 
 Each file is a numbered object of stages:
 
@@ -168,7 +172,7 @@ When `consume_feedback:=true` is enabled at launch, the server re-reads those fi
 To mark an evaluation epoch or a scorer-ablation boundary:
 
 ```bash
-ros2 run experience_server record_scoring_epoch.py epoch_2026q3 fixed_weight_baseline calib_v1 calibrated_v1 baseline_v2 baseline_v2 --calibration-summary "held-out warehouse runs" --selection-bias-summary "top-1 execution only" 
+ros2 run fabric_server record_scoring_epoch.py epoch_2026q3 fixed_weight_baseline calib_v1 calibrated_v1 baseline_v2 baseline_v2 --calibration-summary "held-out warehouse runs" --selection-bias-summary "top-1 execution only"
 ```
 
 Resubmitting the same `epoch_id` updates the stored record, which is useful when an epoch opens with `active=true` and is later closed with end timestamps and finalized notes.
@@ -176,7 +180,7 @@ Resubmitting the same `epoch_id` updates the stored record, which is useful when
 To inspect a stored scoring epoch over ROS instead of opening SQLite directly:
 
 ```bash
-ros2 run experience_server get_scoring_epoch.py epoch_2026q3
+ros2 run fabric_server get_scoring_epoch.py epoch_2026q3
 ```
 
 The returned `calibration_summary` now combines any operator-supplied epoch note with live aggregate feedback metrics for the same `(calibration_version, normalizer_version, estimator_version, weight_version)` tuple, including sample count, observed success rate, Brier score, and runtime or energy absolute-error summaries.

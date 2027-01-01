@@ -1,0 +1,10 @@
+string snapshot_id
+uint32 offset
+uint32 page_size
+---
+bool success
+string message
+string snapshot_id
+uint32 next_offset
+bool has_more
+ExperienceGraphNode[] items

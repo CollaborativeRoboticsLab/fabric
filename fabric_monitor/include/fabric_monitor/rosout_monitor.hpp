@@ -31,18 +31,21 @@ public:
     node_->declare_parameter(parameter_namespace() + ".model_family", "openai");
     node_->declare_parameter(parameter_namespace() + ".model", "gpt-5.1");
     auto minimum_level = node_->declare_parameter(parameter_namespace() + ".minimum_log_level", "WARN");
-    excluded_loggers_ = node_->declare_parameter(
-      parameter_namespace() + ".excluded_loggers", std::vector<std::string>{"prompt_bridge"});
+    excluded_loggers_ =
+        node_->declare_parameter(parameter_namespace() + ".excluded_loggers", std::vector<std::string>{ "prompt_"
+                                                                                                        "bridge" });
     std::transform(minimum_level.begin(), minimum_level.end(), minimum_level.begin(),
                    [](unsigned char character) { return static_cast<char>(std::toupper(character)); });
-    const std::map<std::string, uint8_t> levels{
-      {"DEBUG", rcl_interfaces::msg::Log::DEBUG}, {"INFO", rcl_interfaces::msg::Log::INFO},
-      {"WARN", rcl_interfaces::msg::Log::WARN}, {"ERROR", rcl_interfaces::msg::Log::ERROR},
-      {"FATAL", rcl_interfaces::msg::Log::FATAL}};
+    const std::map<std::string, uint8_t> levels{ { "DEBUG", rcl_interfaces::msg::Log::DEBUG },
+                                                 { "INFO", rcl_interfaces::msg::Log::INFO },
+                                                 { "WARN", rcl_interfaces::msg::Log::WARN },
+                                                 { "ERROR", rcl_interfaces::msg::Log::ERROR },
+                                                 { "FATAL", rcl_interfaces::msg::Log::FATAL } };
     const auto level = levels.find(minimum_level);
     if (level == levels.end())
     {
-      throw std::invalid_argument("experience.RosoutMonitor.minimum_log_level must be DEBUG, INFO, WARN, ERROR, or FATAL");
+      throw std::invalid_argument("experience.RosoutMonitor.minimum_log_level must be DEBUG, INFO, WARN, ERROR, or "
+                                  "FATAL");
     }
     minimum_log_level_ = level->second;
     node_->get_parameter(parameter_namespace() + ".model_family", model_family_);
@@ -53,8 +56,7 @@ public:
   {
     auto qos = rclcpp::QoS(rclcpp::KeepLast(100)).best_effort();
     rosout_subscriber_ = node_->create_subscription<rcl_interfaces::msg::Log>(
-      monitor_topic_, qos,
-      std::bind(&RosoutMonitor::rosoutCallback, this, std::placeholders::_1));
+        monitor_topic_, qos, std::bind(&RosoutMonitor::rosoutCallback, this, std::placeholders::_1));
 
     monitoring_active_ = true;
     monitor_thread_ = std::thread(&RosoutMonitor::monitoring_function, this);
@@ -127,10 +129,7 @@ protected:
   }
 
 private:
-  std::string summarizeLogs(
-    const std::string& node_name,
-    const LoggingData& log_levels,
-    MonitoringStatus status) const
+  std::string summarizeLogs(const std::string& node_name, const LoggingData& log_levels, MonitoringStatus status) const
   {
     if (!analysis_plugin_)
     {
@@ -144,24 +143,29 @@ private:
     appendLines("ERROR", log_levels.error, user_prompt);
     appendLines("FATAL", log_levels.fatal, user_prompt);
 
-    auto response = analysis_plugin_->prompt(LlmPromptRequest{
-      "Summarize the operational condition of this ROS 2 node from the provided rosout messages in one or two sentences.",
-      user_prompt,
-      "",
-      model_family_,
-      model_,
-      false,
-      false,
-      false,
-      false,
-    });
-
-    if (!response.success || response.response.empty())
+    try
     {
-      return fallbackSummary(node_name, log_levels, status);
+      auto response = analysis_plugin_->prompt(LlmPromptRequest{
+          "Summarize the operational condition of this ROS 2 node from the provided rosout messages in one or two "
+          "sentences.",
+          user_prompt,
+          "",
+          model_family_,
+          model_,
+          false,
+          false,
+          false,
+          false,
+      });
+      if (response.success && !response.response.empty())
+      {
+        return response.response;
+      }
     }
-
-    return response.response;
+    catch (...)
+    {
+    }
+    return fallbackSummary(node_name, log_levels, status) + " Analysis unavailable.";
   }
 
   static void appendLines(const std::string& label, const std::vector<std::string>& messages, std::string& out)
@@ -172,14 +176,16 @@ private:
     }
   }
 
-  static std::string fallbackSummary(const std::string& node_name, const LoggingData& log_levels, MonitoringStatus status)
+  static std::string fallbackSummary(const std::string& node_name, const LoggingData& log_levels,
+                                     MonitoringStatus status)
   {
     const size_t warning_count = log_levels.warn.size();
     const size_t error_count = log_levels.error.size() + log_levels.fatal.size();
-    const char* status_label = status == MonitoringStatus::FAULTY ? "faulty" :
-      (status == MonitoringStatus::SUSPICIOUS ? "showing warnings" : "nominal");
+    const char* status_label = status == MonitoringStatus::FAULTY ?
+                                   "faulty" :
+                                   (status == MonitoringStatus::SUSPICIOUS ? "showing warnings" : "nominal");
     return node_name + " is " + status_label + "; warnings=" + std::to_string(warning_count) +
-      ", errors=" + std::to_string(error_count) + ".";
+           ", errors=" + std::to_string(error_count) + ".";
   }
 
   void rosoutCallback(const rcl_interfaces::msg::Log::ConstSharedPtr& msg)
@@ -190,9 +196,9 @@ private:
     }
     for (const auto& logger : excluded_loggers_)
     {
-      if (!logger.empty() && (msg->name == logger ||
-          (msg->name.size() > logger.size() &&
-           msg->name.compare(msg->name.size() - logger.size() - 1, logger.size() + 1, "." + logger) == 0)))
+      if (!logger.empty() && (msg->name == logger || (msg->name.size() > logger.size() &&
+                                                      msg->name.compare(msg->name.size() - logger.size() - 1,
+                                                                        logger.size() + 1, "." + logger) == 0)))
       {
         return;
       }
@@ -229,7 +235,7 @@ private:
 
   std::string model_family_;
   std::string model_;
-  uint8_t minimum_log_level_{rcl_interfaces::msg::Log::WARN};
+  uint8_t minimum_log_level_{ rcl_interfaces::msg::Log::WARN };
   std::vector<std::string> excluded_loggers_;
   std::map<std::string, LoggingData> pending_logs_;
   std::map<std::string, LoggingData> processing_logs_;

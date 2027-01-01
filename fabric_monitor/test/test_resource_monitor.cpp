@@ -42,6 +42,30 @@ public:
   std::atomic<bool> recorded_{ false };
 };
 
+class FailingAnalysis : public RecordingAnalysis
+{
+public:
+  fabric::LlmPromptResult prompt(const fabric::LlmPromptRequest&) override
+  {
+    const int mode = mode_.load();
+    if (mode == 0)
+    {
+      throw std::runtime_error("controlled analysis failure");
+    }
+    if (mode == 1)
+    {
+      return { false, false, "", "controlled rejection" };
+    }
+    if (mode == 2)
+    {
+      return { true, false, "", "" };
+    }
+    return { true, false, "recovered summary", "" };
+  }
+
+  std::atomic<int> mode_{ 0 };
+};
+
 class ResourceMonitorTest : public ::testing::Test
 {
 protected:
@@ -58,9 +82,9 @@ protected:
   void SetUp() override
   {
     rclcpp::NodeOptions options;
-    options.parameter_overrides(
-        { rclcpp::Parameter("experience.BatteryMonitor.enable", true), rclcpp::Parameter("experience.BatteryMonitor.topic", "/battery_"
-                                                                                                      "state") });
+    options.parameter_overrides({ rclcpp::Parameter("experience.BatteryMonitor.enable", true),
+                                  rclcpp::Parameter("experience.BatteryMonitor.topic", "/battery_"
+                                                                                       "state") });
     node_ = std::make_shared<rclcpp::Node>("resource_monitor_test", options);
     monitor_.initialize(node_);
     publisher_ =
@@ -139,6 +163,50 @@ protected:
     EXPECT_EQ(captured.model_family, override_model ? "ollama" : "openai");
     EXPECT_EQ(captured.model, override_model ? "test-model" : "gpt-5.1");
     EXPECT_FALSE(captured.user_prompt.empty());
+  }
+
+  template <typename Monitor, typename Message>
+  void checkAnalysisFailureRecovery(const std::string& name, const Message& message, const std::string& component,
+                                    int failure_mode)
+  {
+    rclcpp::NodeOptions options;
+    options.enable_rosout(false);
+    options.parameter_overrides({ rclcpp::Parameter("experience." + name + ".topic", "/monitor_failure_test"),
+                                  rclcpp::Parameter("experience." + name + ".frequency", 1000.0) });
+    auto node = std::make_shared<rclcpp::Node>("monitor_failure_test", options);
+    auto analysis = std::make_shared<FailingAnalysis>();
+    analysis->mode_ = failure_mode;
+    Monitor monitor;
+    monitor.initialize(node);
+    monitor.configureAnalysis(analysis);
+    auto publisher = node->create_publisher<Message>("/monitor_failure_test", rclcpp::QoS(10).best_effort());
+    rclcpp::executors::SingleThreadedExecutor executor;
+    executor.add_node(node);
+    monitor.start();
+    const auto observe = [&](const std::string& expected) {
+      const auto deadline = std::chrono::steady_clock::now() + 3s;
+      while (std::chrono::steady_clock::now() < deadline)
+      {
+        if (publisher->get_subscription_count() > 0)
+        {
+          publisher->publish(message);
+        }
+        executor.spin_once(10ms);
+        const auto results = std::any_cast<std::map<std::string, fabric::ComponentStatus>>(monitor.getData());
+        const auto result = results.find(component);
+        if (result != results.end() && result->second.description.find(expected) != std::string::npos)
+        {
+          return true;
+        }
+      }
+      return false;
+    };
+    const bool fallback = observe("Analysis unavailable.");
+    analysis->mode_ = 3;
+    const bool recovered = observe("recovered summary");
+    monitor.stop();
+    EXPECT_TRUE(fallback);
+    EXPECT_TRUE(recovered);
   }
 
   rclcpp::Node::SharedPtr node_;
@@ -301,6 +369,18 @@ TEST_F(ResourceMonitorTest, RosoutPromptUsesDefaultModel)
   checkPromptParameters<fabric::RosoutMonitor>("RosoutMonitor", message, false);
 }
 
+TEST_F(ResourceMonitorTest, RosoutRecoversAfterAnalysisFailure)
+{
+  rcl_interfaces::msg::Log message;
+  message.name = "test_node";
+  message.level = rcl_interfaces::msg::Log::WARN;
+  message.msg = "test warning";
+  for (int failure_mode = 0; failure_mode < 3; ++failure_mode)
+  {
+    checkAnalysisFailureRecovery<fabric::RosoutMonitor>("RosoutMonitor", message, "test_node", failure_mode);
+  }
+}
+
 TEST_F(ResourceMonitorTest, RosoutPromptUsesConfiguredModel)
 {
   rcl_interfaces::msg::Log message;
@@ -322,7 +402,8 @@ TEST_F(ResourceMonitorTest, RosoutIgnoresInfoAndPromptBridgeLogs)
   fabric::RosoutMonitor monitor;
   monitor.initialize(node);
   monitor.configureAnalysis(analysis);
-  auto publisher = node->create_publisher<rcl_interfaces::msg::Log>("/monitor_filter_test", rclcpp::QoS(10).best_effort());
+  auto publisher =
+      node->create_publisher<rcl_interfaces::msg::Log>("/monitor_filter_test", rclcpp::QoS(10).best_effort());
   rclcpp::executors::SingleThreadedExecutor executor;
   executor.add_node(node);
   monitor.start();
@@ -368,19 +449,19 @@ TEST_F(ResourceMonitorTest, RosoutUsesConfiguredFilters)
 {
   rclcpp::NodeOptions options;
   options.enable_rosout(false);
-  options.parameter_overrides({ rclcpp::Parameter("experience.RosoutMonitor.topic", "/monitor_custom_filter_test"),
-                                rclcpp::Parameter("experience.RosoutMonitor.frequency", 1000.0),
-                                rclcpp::Parameter("experience.RosoutMonitor.minimum_log_level", "error"),
-                                rclcpp::Parameter("experience.RosoutMonitor.excluded_loggers",
-                                                  std::vector<std::string>{"ignored_node"}) });
+  options.parameter_overrides(
+      { rclcpp::Parameter("experience.RosoutMonitor.topic", "/monitor_custom_filter_test"),
+        rclcpp::Parameter("experience.RosoutMonitor.frequency", 1000.0),
+        rclcpp::Parameter("experience.RosoutMonitor.minimum_log_level", "error"),
+        rclcpp::Parameter("experience.RosoutMonitor.excluded_loggers", std::vector<std::string>{ "ignored_node" }) });
   auto node = std::make_shared<rclcpp::Node>("monitor_custom_filter_test", options);
   auto analysis = std::make_shared<RecordingAnalysis>();
   auto request = analysis->request_.get_future();
   fabric::RosoutMonitor monitor;
   monitor.initialize(node);
   monitor.configureAnalysis(analysis);
-  auto publisher = node->create_publisher<rcl_interfaces::msg::Log>(
-    "/monitor_custom_filter_test", rclcpp::QoS(10).best_effort());
+  auto publisher =
+      node->create_publisher<rcl_interfaces::msg::Log>("/monitor_custom_filter_test", rclcpp::QoS(10).best_effort());
   rclcpp::executors::SingleThreadedExecutor executor;
   executor.add_node(node);
   monitor.start();
@@ -422,7 +503,7 @@ TEST_F(ResourceMonitorTest, RosoutUsesConfiguredFilters)
 TEST_F(ResourceMonitorTest, RosoutRejectsInvalidMinimumLevel)
 {
   rclcpp::NodeOptions options;
-  options.parameter_overrides({rclcpp::Parameter("experience.RosoutMonitor.minimum_log_level", "invalid")});
+  options.parameter_overrides({ rclcpp::Parameter("experience.RosoutMonitor.minimum_log_level", "invalid") });
   auto node = std::make_shared<rclcpp::Node>("monitor_invalid_level_test", options);
   fabric::RosoutMonitor monitor;
   EXPECT_THROW(monitor.initialize(node), std::invalid_argument);
@@ -437,6 +518,21 @@ TEST_F(ResourceMonitorTest, DiagnosticsPromptUsesDefaultModel)
   status.message = "test warning";
   message.status.push_back(status);
   checkPromptParameters<fabric::RosDiagnosticsMonitor>("RosDiagnosticsMonitor", message, false);
+}
+
+TEST_F(ResourceMonitorTest, DiagnosticsRecoversAfterAnalysisFailure)
+{
+  diagnostic_msgs::msg::DiagnosticArray message;
+  diagnostic_msgs::msg::DiagnosticStatus status;
+  status.name = "test_component";
+  status.level = diagnostic_msgs::msg::DiagnosticStatus::WARN;
+  status.message = "test warning";
+  message.status.push_back(status);
+  for (int failure_mode = 0; failure_mode < 3; ++failure_mode)
+  {
+    checkAnalysisFailureRecovery<fabric::RosDiagnosticsMonitor>("RosDiagnosticsMonitor", message, "test_component",
+                                                                failure_mode);
+  }
 }
 
 TEST_F(ResourceMonitorTest, DiagnosticsPromptUsesConfiguredModel)

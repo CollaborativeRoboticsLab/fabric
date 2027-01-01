@@ -33,6 +33,7 @@
 #include <pluginlib/class_loader.hpp>
 #include <fabric_base/llm_analysis_base.hpp>
 #include <fabric_base/monitor_base.hpp>
+#include <fabric_base/utils/experience_database_path.hpp>
 #include <fabric_base/utils/structs.hpp>
 #include <fabric_base/utils/metadata_structs.hpp>
 #include <fabric_base/utils/plan_structs.hpp>
@@ -49,6 +50,7 @@
 #include <fabric_server/capability_client.hpp>
 #include <fabric_server/bond_client.hpp>
 #include <fabric_server/utils/experience_runtime.hpp>
+#include <fabric_server/utils/experience_graph_snapshot.hpp>
 #include <fabric_server/utils/feedback.hpp>
 #include <fabric_server/utils/plan_snapshot.hpp>
 #include <fabric_server/utils/planning.hpp>
@@ -68,8 +70,8 @@ struct GenerationRequest
 {
   std::string task;
   std::string uuid;
-  bool flush{ false };
-  bool auto_queue{ false };
+  bool flush{false};
+  bool auto_queue{false};
 };
 
 /** @brief Transport-neutral milestones emitted during plan generation. */
@@ -99,7 +101,7 @@ struct GenerationResult
     Cancelled,
     Failed
   };
-  State state{ State::Failed };
+  State state{State::Failed};
   std::string plan;
   std::string reasoning;
   std::string plan_id;
@@ -118,9 +120,9 @@ struct GenerationCallbacks
   /** @brief Return true when the caller requests cancellation. */
   std::function<bool()> cancelled;
   /** @brief Receive progress without depending on ROS action messages. */
-  std::function<void(const GenerationProgress&)> progress;
+  std::function<void(const GenerationProgress &)> progress;
   /** @brief Receive the terminal result when accepted generation work finishes. */
-  std::function<void(const GenerationResult&)> complete;
+  std::function<void(const GenerationResult &)> complete;
 };
 
 /**
@@ -177,8 +179,8 @@ public:
    * @param node Non-owning ROS node reference used for parameters, logging, and clients.
    * @pre The ROS context and required package/plugin metadata are available.
    */
-  explicit FabricRuntime(rclcpp::Node& node)
-    : node_(node)
+  explicit FabricRuntime(rclcpp::Node & node)
+  : node_(node)
     , plan_validation_loader_("fabric_base", "fabric::ValidationBase")
     , parsing_loader_("fabric_base", "fabric::ParserBase")
     , generation_loader_("fabric_base", "fabric::GenerationBase")
@@ -200,7 +202,7 @@ public:
 
   using ScoreBundle = fabric::experience::SelectedPlanScoreExplanationBundle;
   /** @brief Synchronous status hook invoked on the thread producing a plan update. */
-  using StatusCallback = std::function<void(const fabric::plan::Plan&)>;
+  using StatusCallback = std::function<void(const fabric::plan::Plan &)>;
 
   /**
    * @brief Load parameters/plugins, queue the starter plan, and begin asynchronous startup.
@@ -216,14 +218,14 @@ public:
     initializePlanValidationPlugins();
     initializeParsingPlugin();
     initializeLlmAnalysisPlugin();
-    if (use_experience_)
-    {
+    if (use_experience_) {
       initializeMonitorPlugins();
     }
     initializeGenerationPlugin();
     initializeCapabilityClient();
     queueStarterPlan();
-    RCLCPP_INFO(node_.get_logger(), "[server] Fabric node initialized. Waiting for capabilities2 readiness.");
+    RCLCPP_INFO(node_.get_logger(),
+        "[server] Fabric node initialized. Waiting for capabilities2 readiness.");
     startBackgroundThreads();
   }
 
@@ -239,6 +241,30 @@ public:
     return ready() && experience_ready_.load();
   }
 
+  bool experienceEnabled() const
+  {
+    return use_experience_;
+  }
+
+  std::shared_ptr<const fabric::server::experience_graph::Snapshot> experienceGraphSnapshot() const
+  {
+    return experienceReady() ? experience_graph_snapshot_ : nullptr;
+  }
+
+  std::optional<std::filesystem::path> experienceHistoryDatabasePath() const
+  {
+    return experienceGraphSnapshot() ? std::optional<std::filesystem::path>(core_db_path_) :
+           std::nullopt;
+  }
+
+  std::optional<std::filesystem::path> experienceArtifactRoot(bool prompt_audit) const
+  {
+    if (!experienceReady()) {
+      return std::nullopt;
+    }
+    return prompt_audit ? experience_audit_root_ : experience_generated_plans_root_;
+  }
+
   /**
    * @brief Check parser compatibility, assign an execution ID, and enqueue a plan.
    * @param plan Plan XML and optional attribution metadata; copied into the execution queue.
@@ -248,12 +274,10 @@ public:
    */
   std::string submitPlan(fabric::plan::Plan plan)
   {
-    if (shutting_down_.load())
-    {
+    if (shutting_down_.load()) {
       throw std::runtime_error("Fabric runtime is shutting down");
     }
-    if (!parsing_plugin_->checkCompatibility(plan))
-    {
+    if (!parsing_plugin_->checkCompatibility(plan)) {
       throw std::runtime_error("[server] Plan is not compatible with the loaded parser.");
     }
     plan.plan_id = generate_uuid();
@@ -270,7 +294,7 @@ public:
    * @pre initialize() has completed and shutdown has not begun.
    * @note Parser exceptions propagate to the caller.
    */
-  fabric::plan::Plan parsePlan(const std::string& xml)
+  fabric::plan::Plan parsePlan(const std::string & xml)
   {
     fabric::plan::Plan plan;
     plan.plan = xml;
@@ -281,49 +305,40 @@ public:
 
   struct PlanValidationResult
   {
-    bool completed{ false };
-    bool valid{ false };
+    bool completed{false};
+    bool valid{false};
     std::string message;
   };
 
   /** @brief Parse and run configured validators without queueing or executing the plan. */
-  PlanValidationResult validatePlan(const std::string& xml, int timeout_sec)
+  PlanValidationResult validatePlan(const std::string & xml, int timeout_sec)
   {
     fabric::plan::Plan plan;
     plan.plan = xml;
     plan.plan_id = "validate_only";
-    try
-    {
+    try {
       parsing_plugin_->parsePlan(plan);
-    }
-    catch (const std::exception& error)
-    {
-      return PlanValidationResult{ true, false, error.what() };
+    } catch (const std::exception & error) {
+      return PlanValidationResult{true, false, error.what()};
     }
 
     std::vector<fabric::capability::Descriptor> capabilities;
-    try
-    {
+    try {
       capabilities = capability_client_->get_validation_capabilities(timeout_sec);
-    }
-    catch (const std::exception& error)
-    {
-      return PlanValidationResult{ false, false, error.what() };
+    } catch (const std::exception & error) {
+      return PlanValidationResult{false, false, error.what()};
     }
 
-    try
-    {
+    try {
       std::lock_guard<std::mutex> validation_lock(plan_validation_plugins_mutex_);
-      for (const auto& validation_plugin : plan_validation_plugins_)
-      {
+      for (const auto & validation_plugin : plan_validation_plugins_) {
         validation_plugin->validate(plan, capabilities);
       }
+    } catch (const std::exception & error) {
+      return PlanValidationResult{true, false, error.what()};
     }
-    catch (const std::exception& error)
-    {
-      return PlanValidationResult{ true, false, error.what() };
-    }
-    return PlanValidationResult{ true, true, "Configured Fabric validators passed. Parameter type/value completeness is not guaranteed." };
+    return PlanValidationResult{true, true,
+      "Configured Fabric validators passed. Parameter type/value completeness is not guaranteed."};
   }
 
   /**
@@ -331,17 +346,15 @@ public:
    * @param plan_id Execution plan ID, not a generation action goal ID.
    * @return Whether a matching plan was found.
    */
-  bool cancelPlan(const std::string& plan_id)
+  bool cancelPlan(const std::string & plan_id)
   {
     std::string bond_id_to_cancel;
-    if (tryCancelQueuedPlan(plan_id, bond_id_to_cancel))
-    {
+    if (tryCancelQueuedPlan(plan_id, bond_id_to_cancel)) {
       return true;
     }
 
     std::lock_guard<std::recursive_mutex> lock(current_plan_mutex_);
-    if (current_plan_.plan_id != plan_id)
-    {
+    if (current_plan_.plan_id != plan_id) {
       return false;
     }
 
@@ -356,11 +369,10 @@ public:
    * @param plan_id Execution plan ID reported complete.
    * @return Whether the ID matches the current plan.
    */
-  bool completePlan(const std::string& plan_id)
+  bool completePlan(const std::string & plan_id)
   {
     std::lock_guard<std::recursive_mutex> lock(current_plan_mutex_);
-    if (current_plan_.plan_id != plan_id)
-    {
+    if (current_plan_.plan_id != plan_id) {
       return false;
     }
     setCurrentPlanStatus(fabric::plan::Status::COMPLETED);
@@ -374,14 +386,15 @@ public:
    * @param bond_id Optional bond ID; either nonempty identifier may match.
    * @return Plan snapshot, or nullopt if no match; both IDs empty selects the current plan.
    */
-  std::optional<fabric::plan::Plan> getPlanStatus(const std::string& plan_id, const std::string& bond_id)
+  std::optional<fabric::plan::Plan> getPlanStatus(
+    const std::string & plan_id,
+    const std::string & bond_id)
   {
-    if (!plan_id.empty() || !bond_id.empty())
-    {
+    if (!plan_id.empty() || !bond_id.empty()) {
       std::lock_guard<std::mutex> queue_lock(queue_mutex_);
-      for (const auto& plan : plan_queue_)
-      {
-        if ((!plan_id.empty() && plan.plan_id == plan_id) || (!bond_id.empty() && plan.bond_id == bond_id))
+      for (const auto & plan : plan_queue_) {
+        if ((!plan_id.empty() && plan.plan_id == plan_id) ||
+          (!bond_id.empty() && plan.bond_id == bond_id))
         {
           return plan;
         }
@@ -389,8 +402,9 @@ public:
     }
 
     std::lock_guard<std::recursive_mutex> current_lock(current_plan_mutex_);
-    if ((plan_id.empty() && bond_id.empty()) || (!plan_id.empty() && current_plan_.plan_id == plan_id) ||
-        (!bond_id.empty() && current_plan_.bond_id == bond_id))
+    if ((plan_id.empty() && bond_id.empty()) ||
+      (!plan_id.empty() && current_plan_.plan_id == plan_id) ||
+      (!bond_id.empty() && current_plan_.bond_id == bond_id))
     {
       return current_plan_;
     }
@@ -407,62 +421,49 @@ public:
    * @brief Schedule generation on a runtime-owned worker and reap completed workers.
    * @param request Task and generation options copied into the worker.
    * @param callbacks Optional cancellation, progress, and completion hooks.
-  * @return False if not ready, the task is empty, or the worker limit is reached;
-  *         no hooks run on rejection.
-  * @note Accepted jobs share a serialized generation/scoring pipeline. The
-  *       configured limit bounds running and waiting worker threads. Plugin
-  *       failures become failed results; worker-creation exceptions propagate.
+   * @return False if not ready, the task is empty, or the worker limit is reached;
+   *         no hooks run on rejection.
+   * @note Accepted jobs share a serialized generation/scoring pipeline. The
+   *       configured limit bounds running and waiting worker threads. Plugin
+   *       failures become failed results; worker-creation exceptions propagate.
    */
   bool startGeneration(GenerationRequest request, GenerationCallbacks callbacks)
   {
     std::lock_guard<std::mutex> lock(generation_workers_mutex_);
-    if (!ready() || request.task.empty())
-    {
+    if (!ready() || request.task.empty()) {
       return false;
     }
-    for (auto worker = generation_workers_.begin(); worker != generation_workers_.end();)
-    {
-      if (worker->finished->load())
-      {
+    for (auto worker = generation_workers_.begin(); worker != generation_workers_.end(); ) {
+      if (worker->finished->load()) {
         worker->thread.join();
         worker = generation_workers_.erase(worker);
-      }
-      else
-      {
+      } else {
         ++worker;
       }
     }
     auto finished = std::make_shared<std::atomic<bool>>(false);
-    generation_workers_.push_back(GenerationWorker{ std::thread(), finished });
-    try
-    {
-      generation_workers_.back().thread = std::thread([this, request = std::move(request), callbacks = std::move(callbacks), finished]() {
-        GenerationResult result;
-        try
-        {
-          std::lock_guard<std::mutex> operation_lock(generation_operation_mutex_);
-          result = generatePlan(request, callbacks);
-        }
-        catch (const std::exception& error)
-        {
-          result.reasoning = error.what();
-        }
-        try
-        {
-          if (callbacks.complete)
-          {
-            callbacks.complete(result);
-          }
-        }
-        catch (const std::exception& error)
-        {
-          RCLCPP_WARN(node_.get_logger(), "Generation completion callback failed: %s", error.what());
-        }
-        finished->store(true);
+    generation_workers_.push_back(GenerationWorker{std::thread(), finished});
+    try {
+      generation_workers_.back().thread = std::thread([this, request = std::move(request),
+          callbacks = std::move(callbacks), finished]() {
+            GenerationResult result;
+            try {
+              std::lock_guard<std::mutex> operation_lock(generation_operation_mutex_);
+              result = generatePlan(request, callbacks);
+            } catch (const std::exception & error) {
+              result.reasoning = error.what();
+            }
+            try {
+              if (callbacks.complete) {
+                callbacks.complete(result);
+              }
+            } catch (const std::exception & error) {
+              RCLCPP_WARN(node_.get_logger(), "Generation completion callback failed: %s",
+              error.what());
+            }
+            finished->store(true);
       });
-    }
-    catch (...)
-    {
+    } catch (...) {
       generation_workers_.pop_back();
       throw;
     }
@@ -475,7 +476,7 @@ public:
    * @return Stored bundle, or nullopt when absent.
    * @throws std::runtime_error If the experience pipeline is unavailable.
    */
-  std::optional<ScoreBundle> readScoreExplanation(const PlanNodeScoreExplanationQuery& query)
+  std::optional<ScoreBundle> readScoreExplanation(const PlanNodeScoreExplanationQuery & query)
   {
     requireExperience();
     return core_plugin_->readSelectedPlanScoreExplanationBundle(query);
@@ -487,7 +488,8 @@ public:
    * @return Stored node explanation, or nullopt when absent.
    * @throws std::runtime_error If the experience pipeline is unavailable.
    */
-  std::optional<PlanNodeScoreExplanationRecord> readNodeScoreExplanation(const PlanNodeScoreExplanationNodeQuery& query)
+  std::optional<PlanNodeScoreExplanationRecord> readNodeScoreExplanation(
+    const PlanNodeScoreExplanationNodeQuery & query)
   {
     requireExperience();
     return core_plugin_->readPlanNodeScoreExplanation(query);
@@ -502,14 +504,17 @@ public:
    * @throws std::runtime_error If the experience pipeline is unavailable.
    * @note Shares the generation pipeline lock; plugin exceptions propagate.
    */
-  PlanningResult scorePlan(PlanningRequest request, const std::string& candidate_id, const std::string& xml)
+  PlanningResult scorePlan(
+    PlanningRequest request, const std::string & candidate_id,
+    const std::string & xml)
   {
     requireExperience();
     std::lock_guard<std::mutex> lock(generation_operation_mutex_);
     stampPlanningRequest(request);
     PlanningResult result;
     result.candidates.push_back(
-        parseCandidatePlanForScoring(request, candidate_id.empty() ? request.planning_request_id + "/candidate_0" : candidate_id, xml));
+        parseCandidatePlanForScoring(request,
+        candidate_id.empty() ? request.planning_request_id + "/candidate_0" : candidate_id, xml));
     validatePlanningResult(request, result);
     scorer_plugin_->scorePlanningResult(request, result);
     return result;
@@ -521,18 +526,23 @@ public:
    * @return Enriched epoch, or nullopt when absent.
    * @throws std::runtime_error If the experience pipeline is unavailable.
    */
-  std::optional<ScoringEpochRecord> readScoringEpoch(const std::string& epoch_id)
+  std::optional<ScoringEpochRecord> readScoringEpoch(const std::string & epoch_id)
   {
     requireExperience();
     auto record = core_plugin_->readScoringEpoch(epoch_id);
-    if (record)
-    {
+    if (record) {
       record->calibration_summary = fabric::server::feedback::combineCalibrationSummary(
-          record->calibration_summary, core_plugin_->summarizePlanFeedbackCalibration(record->calibration_version, record->normalizer_version,
-                                                                                      record->estimator_version, record->weight_version));
+          record->calibration_summary,
+          core_plugin_->summarizePlanFeedbackCalibration(record->calibration_version,
+          record->normalizer_version,
+                                                                                      record->
+        estimator_version, record->weight_version));
       record->selection_bias_summary = fabric::server::feedback::combineSelectionBiasSummary(
-          record->selection_bias_summary, core_plugin_->summarizePlanFeedbackSelectionBias(record->calibration_version, record->normalizer_version,
-                                                                                           record->estimator_version, record->weight_version));
+          record->selection_bias_summary,
+          core_plugin_->summarizePlanFeedbackSelectionBias(record->calibration_version,
+          record->normalizer_version,
+                                                                                           record->
+        estimator_version, record->weight_version));
     }
     return record;
   }
@@ -543,7 +553,7 @@ public:
    * @return Persisted epoch, or nullopt when absent.
    * @throws std::runtime_error If the experience pipeline is unavailable.
    */
-  std::optional<ScoringEpochRecord> readRawScoringEpoch(const std::string& epoch_id)
+  std::optional<ScoringEpochRecord> readRawScoringEpoch(const std::string & epoch_id)
   {
     requireExperience();
     return core_plugin_->readScoringEpoch(epoch_id);
@@ -555,7 +565,7 @@ public:
    * @return Whether the core stored the record.
    * @throws std::runtime_error If the experience pipeline is unavailable.
    */
-  bool recordScoringEpoch(const ScoringEpochRecord& record)
+  bool recordScoringEpoch(const ScoringEpochRecord & record)
   {
     requireExperience();
     return core_plugin_->recordScoringEpoch(record);
@@ -567,7 +577,7 @@ public:
    * @return Whether the core stored the record.
    * @throws std::runtime_error If the experience pipeline is unavailable.
    */
-  bool recordPlanFeedback(const PlanFeedbackRecord& record)
+  bool recordPlanFeedback(const PlanFeedbackRecord & record)
   {
     requireExperience();
     return core_plugin_->recordPlanFeedback(record);
@@ -587,18 +597,16 @@ private:
   /** @brief Reject operations requiring an unavailable experience pipeline. */
   void requireExperience() const
   {
-    if (!experienceReady())
-    {
+    if (!experienceReady()) {
       throw std::runtime_error("Fabric experience runtime is unavailable");
     }
   }
 
   /** @brief Fill a missing planning request ID and refresh its recorded timestamp. */
-  void stampPlanningRequest(PlanningRequest& request) const
+  void stampPlanningRequest(PlanningRequest & request) const
   {
     const auto now = node_.now();
-    if (request.planning_request_id.empty())
-    {
+    if (request.planning_request_id.empty()) {
       request.planning_request_id = fabric::server::feedback::generatePlanningRequestId(now);
     }
     request.recorded_at_sec = static_cast<int32_t>(now.seconds());
@@ -606,24 +614,25 @@ private:
   }
 
   /** @brief Run direct or experience generation with cooperative cancellation and progress. */
-  GenerationResult generatePlan(const GenerationRequest& request, const GenerationCallbacks& callbacks)
+  GenerationResult generatePlan(
+    const GenerationRequest & request,
+    const GenerationCallbacks & callbacks)
   {
-    const auto cancelled = [&]() { return shutting_down_.load() || (callbacks.cancelled && callbacks.cancelled()); };
-    const auto progress = [&](GenerationStage stage, const std::string& plan_id = std::string()) {
-      if (callbacks.progress && !cancelled())
-      {
-        callbacks.progress(GenerationProgress{ stage, plan_id });
-      }
-    };
+    const auto cancelled = [&]() {
+        return shutting_down_.load() || (callbacks.cancelled && callbacks.cancelled());
+      };
+    const auto progress = [&](GenerationStage stage, const std::string & plan_id = std::string()) {
+        if (callbacks.progress && !cancelled()) {
+          callbacks.progress(GenerationProgress{stage, plan_id});
+        }
+      };
     GenerationResult result;
     progress(GenerationStage::Requested);
-    if (cancelled())
-    {
+    if (cancelled()) {
       result.state = GenerationResult::State::Cancelled;
       return result;
     }
-    if (use_experience_)
-    {
+    if (use_experience_) {
       progress(GenerationStage::InformationCollected);
       PlanningRequest planning_request;
       planning_request.task_description = request.task;
@@ -632,33 +641,31 @@ private:
       planning_request.use_optimization = false;
       stampPlanningRequest(planning_request);
       auto results = generateAndValidateCandidatePlans(planning_request);
-      for (auto& planning_result : results)
-      {
+      for (auto & planning_result : results) {
         scorer_plugin_->scorePlanningResult(planning_request, planning_result);
       }
-      fabric::server::feedback::persistGeneratedPlansArtifact(buildUserFeedbackContext(), planning_request, results);
+      fabric::server::feedback::persistGeneratedPlansArtifact(buildUserFeedbackContext(),
+          planning_request, results);
       progress(GenerationStage::PlansScored);
-      if (cancelled())
-      {
+      if (cancelled()) {
         result.state = GenerationResult::State::Cancelled;
         return result;
       }
-      auto& selected = results.back();
-      if (promoteIntegratedSelectionForDispatch(planning_request, selected))
-      {
+      auto & selected = results.back();
+      if (promoteIntegratedSelectionForDispatch(planning_request, selected)) {
         progress(GenerationStage::PlanSelected);
-      }
-      else
-      {
+      } else {
         clearIntegratedSelection(selected, selected.selected_candidate_plan_id.empty() ?
-                                               fabric::server::planning::summarizeSelectionFailure(selected) :
+                                               fabric::server::planning::summarizeSelectionFailure(
+            selected) :
                                                "selected plan blocked by dispatch_terminal_success_only");
       }
       result.plan = selected.selected_plan;
       result.reasoning = selected.selected_reasoning;
       result.plan_id = selected.selected_candidate_plan_id;
 
-      if (request.auto_queue && dispatch_terminal_success_only_ && selectedPlanCanDispatch(selected))
+      if (request.auto_queue && dispatch_terminal_success_only_ &&
+        selectedPlanCanDispatch(selected))
       {
         fabric::plan::Plan plan;
         plan.plan = selected.selected_plan;
@@ -667,38 +674,30 @@ private:
         plan.reasoning = selected.selected_reasoning;
         plan.metadata.planning_request_id = planning_request.planning_request_id;
         plan.metadata.candidate_plan_id = selected.selected_candidate_plan_id;
-        for (const auto& candidate : selected.candidates)
-        {
-          if (candidate.candidate_plan_id == selected.selected_candidate_plan_id)
-          {
+        for (const auto & candidate : selected.candidates) {
+          if (candidate.candidate_plan_id == selected.selected_candidate_plan_id) {
             plan.metadata.graph_hash = candidate.graph_hash;
             break;
           }
         }
-        if (!parsing_plugin_->checkCompatibility(plan))
-        {
-          throw std::runtime_error("Selected experience plan is not compatible with the loaded parser");
+        if (!parsing_plugin_->checkCompatibility(plan)) {
+          throw std::runtime_error(
+              "Selected experience plan is not compatible with the loaded parser");
         }
         result.plan_id = plan.plan_id;
         enqueuePlan(plan);
         start_execution_process_thread();
       }
-
-    }
-    else
-    {
+    } else {
       auto plan = generation_plugin_->generate(request.task, request.uuid, request.flush);
       plan.plan_id = generate_uuid();
       plan.status = fabric::plan::Status::QUEUED;
-      if (cancelled())
-      {
+      if (cancelled()) {
         result.state = GenerationResult::State::Cancelled;
         return result;
       }
-      if (request.auto_queue)
-      {
-        if (!parsing_plugin_->checkCompatibility(plan))
-        {
+      if (request.auto_queue) {
+        if (!parsing_plugin_->checkCompatibility(plan)) {
           throw std::runtime_error("Generated plan is not compatible with the loaded parser");
         }
         enqueuePlan(plan);
@@ -709,15 +708,15 @@ private:
       result.plan_id = plan.plan_id;
       progress(GenerationStage::Complete, plan.plan_id);
     }
-    result.state = cancelled() ? GenerationResult::State::Cancelled : GenerationResult::State::Succeeded;
+    result.state =
+      cancelled() ? GenerationResult::State::Cancelled : GenerationResult::State::Succeeded;
     return result;
   }
 
   /** @brief Deliver an identified plan's status synchronously to the adapter hook. */
-  void publishPlanStatus(const fabric::plan::Plan& plan)
+  void publishPlanStatus(const fabric::plan::Plan & plan)
   {
-    if (!plan.plan_id.empty() && status_callback_)
-    {
+    if (!plan.plan_id.empty() && status_callback_) {
       status_callback_(plan);
     }
   }
@@ -726,12 +725,10 @@ private:
   void shutdown()
   {
     // Begin shutdown sequence
-    if (shutting_down_.exchange(true))
-    {
+    if (shutting_down_.exchange(true)) {
       return;
     }
-    if (capability_client_)
-    {
+    if (capability_client_) {
       capability_client_->cancel_pending_requests();
     }
     {
@@ -741,8 +738,7 @@ private:
     }
 
     // Shutdown LLM analysis plugin if it exists
-    if (llm_analysis_plugin_)
-    {
+    if (llm_analysis_plugin_) {
       llm_analysis_plugin_->shutdown();
     }
 
@@ -757,26 +753,22 @@ private:
     plan_cv_.notify_all();
 
     // Join startup thread to ensure clean shutdown
-    if (startup_thread_.joinable())
-    {
+    if (startup_thread_.joinable()) {
       startup_thread_.join();
     }
 
     // Join the process thread if it is running
-    if (process_thread_.joinable())
-    {
+    if (process_thread_.joinable()) {
       process_thread_.join();
     }
 
     // Join the system status process thread if it is running
-    if (system_status_process_thread_.joinable())
-    {
+    if (system_status_process_thread_.joinable()) {
       system_status_process_thread_.join();
     }
 
     // Join the monitor ingestion thread if it is running
-    if (monitor_ingestion_thread_.joinable())
-    {
+    if (monitor_ingestion_thread_.joinable()) {
       monitor_ingestion_thread_.join();
     }
 
@@ -785,14 +777,12 @@ private:
       std::lock_guard<std::mutex> lock(generation_workers_mutex_);
       workers.swap(generation_workers_);
     }
-    for (auto& worker : workers)
-    {
+    for (auto & worker : workers) {
       worker.thread.join();
     }
 
     // Shutdown the core plugin if it exists
-    if (core_plugin_)
-    {
+    if (core_plugin_) {
       core_plugin_->shutdown();
     }
 
@@ -815,159 +805,143 @@ private:
   void execution_process()
   {
     std::optional<fabric::plan::Plan> pending_completion;
-    auto release_plan = [this](fabric::plan::Plan& plan, bool completed) {
-      try
-      {
-        capability_client_->free_capabilities(plan);
-      }
-      catch (const std::exception& e)
-      {
-        RCLCPP_ERROR(node_.get_logger(), "[server] Capability cleanup failed: %s", e.what());
-      }
-      auto bond = bond_client_cache_.find(plan.bond_id);
-      if (bond != bond_client_cache_.end())
-      {
-        bond->second->stop();
-        bond_client_cache_.erase(bond);
-      }
-      if (completed)
-      {
-        plan.status = fabric::plan::Status::COMPLETED;
-        if (&plan == &current_plan_)
-        {
-          publishCurrentPlanSnapshot();
+    auto release_plan = [this](fabric::plan::Plan & plan, bool completed) {
+        try {
+          capability_client_->free_capabilities(plan);
+        } catch (const std::exception & e) {
+          RCLCPP_ERROR(node_.get_logger(), "[server] Capability cleanup failed: %s", e.what());
         }
-        publishPlanStatus(plan);
-      }
-    };
+        auto bond = bond_client_cache_.find(plan.bond_id);
+        if (bond != bond_client_cache_.end()) {
+          bond->second->stop();
+          bond_client_cache_.erase(bond);
+        }
+        if (completed) {
+          plan.status = fabric::plan::Status::COMPLETED;
+          if (&plan == &current_plan_) {
+            publishCurrentPlanSnapshot();
+          }
+          publishPlanStatus(plan);
+        }
+      };
     auto finish_pending = [&]() {
-      if (pending_completion)
-      {
-        release_plan(*pending_completion, true);
-        pending_completion.reset();
-      }
-    };
+        if (pending_completion) {
+          release_plan(*pending_completion, true);
+          pending_completion.reset();
+        }
+      };
     // Check if the fabric is shutting down before processing the next plan
-    while (!shutting_down_.load())
-    {
+    while (!shutting_down_.load()) {
       std::unique_lock<std::recursive_mutex> current_lock(current_plan_mutex_);
       // Reset per-run state before taking the next queued plan, ensuring a clean slate for processing.
       reset();
 
-      if (!tryDequeueNextPlan(current_plan_))
-      {
+      if (!tryDequeueNextPlan(current_plan_)) {
         finish_pending();
         break;
       }
 
       current_plan_connections_complete_ = false;
 
-      RCLCPP_INFO(node_.get_logger(), "[server] A new Fabric plan processing starting with id: %s", current_plan_.plan_id.c_str());
+      RCLCPP_INFO(node_.get_logger(), "[server] A new Fabric plan processing starting with id: %s",
+          current_plan_.plan_id.c_str());
 
-      if (current_plan_.status == fabric::plan::Status::CANCELLED)
-      {
-        RCLCPP_INFO(node_.get_logger(), "[server] Skipping cancelled plan with id: %s", current_plan_.plan_id.c_str());
+      if (current_plan_.status == fabric::plan::Status::CANCELLED) {
+        RCLCPP_INFO(node_.get_logger(), "[server] Skipping cancelled plan with id: %s",
+            current_plan_.plan_id.c_str());
         finish_pending();
         continue;
       }
 
       // Parse the plan into fabric::plan::Plan connections using the active parsing plugin.
-      try
-      {
+      try {
         RCLCPP_INFO(node_.get_logger(), "[server] Parsing the fabric plan.");
         setCurrentPlanStatus(fabric::plan::Status::PARSING);
 
         parsing_plugin_->parsePlan(current_plan_);
         current_plan_connections_complete_ = true;
         publishCurrentPlanSnapshot();
-      }
-      catch (const fabric::fabric_exception& e)
-      {
-        RCLCPP_ERROR(node_.get_logger(), "[server] Fabric plan parsing failed with error: %s", e.what());
+      } catch (const fabric::fabric_exception & e) {
+        RCLCPP_ERROR(node_.get_logger(), "[server] Fabric plan parsing failed with error: %s",
+            e.what());
         setCurrentPlanStatus(fabric::plan::Status::PARSE_FAILED);
         finish_pending();
         continue;
       }
       RCLCPP_INFO(node_.get_logger(), "[server] Fabric plan parsing completed successfully.");
 
-      if (shutting_down_.load())
-      {
+      if (shutting_down_.load()) {
         return;
       }
 
       // get the capabilities available in the system
-      try
-      {
+      try {
         RCLCPP_INFO(node_.get_logger(), "[server] Getting capabilities available in the system");
         setCurrentPlanStatus(fabric::plan::Status::VALIDATING);
 
         capability_list_.clear();
         capability_list_ = capability_client_->get_validation_capabilities();
-      }
-      catch (const fabric::fabric_exception& e)
-      {
-        RCLCPP_ERROR(node_.get_logger(), "[server] Capability information retrieval failed with error: %s", e.what());
+      } catch (const fabric::fabric_exception & e) {
+        RCLCPP_ERROR(node_.get_logger(),
+            "[server] Capability information retrieval failed with error: %s", e.what());
         setCurrentPlanStatus(fabric::plan::Status::VALIDATION_FAILED);
         finish_pending();
         continue;
       }
 
-      RCLCPP_INFO(node_.get_logger(), "[server] Capability information retrieval completed successfully.");
+      RCLCPP_INFO(node_.get_logger(),
+          "[server] Capability information retrieval completed successfully.");
 
       // validate the plan for compatibility based on the capabilities available in the system
-      try
-      {
+      try {
         RCLCPP_INFO(node_.get_logger(), "[server] Validating the fabric plan for compatibility.");
 
         std::lock_guard<std::mutex> validation_lock(plan_validation_plugins_mutex_);
-        for (const auto& validation_plugin : plan_validation_plugins_)
-        {
+        for (const auto & validation_plugin : plan_validation_plugins_) {
           validation_plugin->validate(current_plan_, capability_list_);
         }
-      }
-      catch (const fabric::fabric_exception& e)
-      {
-        RCLCPP_ERROR(node_.get_logger(), "[server] Compatibility validation failed with error: %s", e.what());
+      } catch (const fabric::fabric_exception & e) {
+        RCLCPP_ERROR(node_.get_logger(), "[server] Compatibility validation failed with error: %s",
+            e.what());
         setCurrentPlanStatus(fabric::plan::Status::VALIDATION_FAILED);
         finish_pending();
         continue;
       }
 
       // Request bond from capabilities2 server
-      try
-      {
+      try {
         RCLCPP_INFO(node_.get_logger(), "[server] Requesting bond from capabilities2 server.");
         setCurrentPlanStatus(fabric::plan::Status::BONDING);
         current_plan_.bond_id = capability_client_->request_bond();
         publishCurrentPlanSnapshot();
         publishPlanStatus(current_plan_);
-      }
-      catch (const fabric::fabric_exception& e)
-      {
-        RCLCPP_ERROR(node_.get_logger(), "[server] Capability bond request failed with error: %s", e.what());
+      } catch (const fabric::fabric_exception & e) {
+        RCLCPP_ERROR(node_.get_logger(), "[server] Capability bond request failed with error: %s",
+            e.what());
         setCurrentPlanStatus(fabric::plan::Status::BOND_FAILED);
         finish_pending();
         continue;
       }
 
       // Start new bond client for the new bond id
-      RCLCPP_INFO(node_.get_logger(), "[server] Establishing bond with id : %s", current_plan_.bond_id.c_str());
-      bond_client_cache_[current_plan_.bond_id] = std::make_unique<BondClient>(node_.shared_from_this(), current_plan_.bond_id);
+      RCLCPP_INFO(node_.get_logger(), "[server] Establishing bond with id : %s",
+          current_plan_.bond_id.c_str());
+      bond_client_cache_[current_plan_.bond_id] =
+        std::make_unique<BondClient>(node_.shared_from_this(), current_plan_.bond_id);
       bond_client_cache_[current_plan_.bond_id]->start();
 
-      RCLCPP_INFO(node_.get_logger(), "[server] Bond established with id : %s", current_plan_.bond_id.c_str());
+      RCLCPP_INFO(node_.get_logger(), "[server] Bond established with id : %s",
+          current_plan_.bond_id.c_str());
 
       // Request use of capabilities for the plan
-      try
-      {
+      try {
         RCLCPP_INFO(node_.get_logger(), "[server] Requesting use of capabilities for the plan.");
         setCurrentPlanStatus(fabric::plan::Status::CAPABILITY_STARTING);
 
         capability_client_->use_capabilities(current_plan_);
-      }
-      catch (const fabric::fabric_exception& e)
-      {
-        RCLCPP_ERROR(node_.get_logger(), "[server] Capability usage failed with error: %s", e.what());
+      } catch (const fabric::fabric_exception & e) {
+        RCLCPP_ERROR(node_.get_logger(), "[server] Capability usage failed with error: %s",
+            e.what());
         setCurrentPlanStatus(fabric::plan::Status::CAPABILITY_START_FAILED);
 
         release_plan(current_plan_, false);
@@ -978,16 +952,14 @@ private:
       finish_pending();
 
       // connect the capabilities as per the plan
-      try
-      {
+      try {
         RCLCPP_INFO(node_.get_logger(), "[server] Connecting capabilities as per the plan.");
         setCurrentPlanStatus(fabric::plan::Status::CAPABILITY_CONNECTING);
 
         capability_client_->connect_capabilities(current_plan_);
-      }
-      catch (const fabric::fabric_exception& e)
-      {
-        RCLCPP_ERROR(node_.get_logger(), "[server] Capability connection failed with error: %s", e.what());
+      } catch (const fabric::fabric_exception & e) {
+        RCLCPP_ERROR(node_.get_logger(), "[server] Capability connection failed with error: %s",
+            e.what());
         setCurrentPlanStatus(fabric::plan::Status::CAPABILITY_CONNECT_FAILED);
 
         release_plan(current_plan_, false);
@@ -997,16 +969,14 @@ private:
       RCLCPP_INFO(node_.get_logger(), "[server] Capabilities connected successfully.");
 
       // trigger the first capability in the plan
-      try
-      {
+      try {
         RCLCPP_INFO(node_.get_logger(), "[server] Triggering the first capability in the plan.");
         setCurrentPlanStatus(fabric::plan::Status::RUNNING);
 
         capability_client_->trigger_first_node(current_plan_);
-      }
-      catch (const fabric::fabric_exception& e)
-      {
-        RCLCPP_ERROR(node_.get_logger(), "[server] Capability trigger failed with error: %s", e.what());
+      } catch (const fabric::fabric_exception & e) {
+        RCLCPP_ERROR(node_.get_logger(), "[server] Capability trigger failed with error: %s",
+            e.what());
         setCurrentPlanStatus(fabric::plan::Status::CAPABILITY_START_FAILED);
         release_plan(current_plan_, false);
         continue;
@@ -1018,70 +988,66 @@ private:
       current_lock.unlock();
       {
         std::unique_lock<std::mutex> lock(plan_mutex_);
-        plan_cv_.wait(lock, [this]() { return plan_completed_ || shutting_down_.load(); });
+        plan_cv_.wait(lock, [this]() {return plan_completed_ || shutting_down_.load();});
       }
       current_lock.lock();
 
       // Check if the server is shutting down before proceeding with the plan.
-      if (shutting_down_.load())
-      {
+      if (shutting_down_.load()) {
         return;
       }
 
       // Check if the current plan has been cancelled before proceeding with the plan completion.
-      if (current_plan_.status == fabric::plan::Status::CANCELLED)
-      {
+      if (current_plan_.status == fabric::plan::Status::CANCELLED) {
         RCLCPP_INFO(node_.get_logger(), "[server] Fabric plan cancelled. Releasing capabilities.");
         release_plan(current_plan_, false);
         continue;
       }
 
-      if (hasQueuedPlans())
-      {
+      if (hasQueuedPlans()) {
         pending_completion = current_plan_;
-      }
-      else
-      {
+      } else {
         release_plan(current_plan_, true);
       }
-      RCLCPP_INFO(node_.get_logger(), "[server] Fabric processing completed. Waiting for next plan.");
+      RCLCPP_INFO(node_.get_logger(),
+          "[server] Fabric processing completed. Waiting for next plan.");
     }
   }
 
   /** @brief Wait for capability readiness, initialize optional experience, and enable execution. */
   void wait_for_capabilities_and_experience()
   {
-    try
-    {
+    const char * startup_stage = "Waiting for capabilities2 readiness";
+    try {
       capability_client_->wait_until_ready();
       capabilities_ready_.store(true);
 
       // If experience is enabled, initialize the Fabric experience runtime.
-      if (use_experience_)
-      {
+      if (use_experience_) {
+        startup_stage = "Initializing Fabric experience";
         // Initialize the Fabric experience runtime before proceeding.
         initializeFabricExperienceRuntime();
 
-        RCLCPP_INFO(node_.get_logger(), "[server] Capabilities2 is ready. Integrated Fabric experience services are available.");
+        RCLCPP_INFO(node_.get_logger(),
+            "[server] Capabilities2 is ready. Integrated Fabric experience services are available.");
         experience_ready_.store(true);
 
         // Start the system status processing thread.
         system_status_process_thread_ = std::thread(&FabricRuntime::processingSystemStatus, this);
       }
 
+      startup_stage = "Starting Fabric processing";
       // Mark the startup as complete after capabilities and experience initialization.
       startup_complete_.store(true);
 
-      RCLCPP_INFO(node_.get_logger(), "[server] Capabilities2 is ready. Fabric processing is enabled.");
+      RCLCPP_INFO(node_.get_logger(),
+          "[server] Capabilities2 is ready. Fabric processing is enabled.");
 
       // Start the main execution process thread if not already running.
       start_execution_process_thread();
-    }
-    catch (const std::exception& ex)
-    {
-      if (!shutting_down_.load())
-      {
-        RCLCPP_ERROR(node_.get_logger(), "[server] Waiting for capabilities2 readiness failed: %s", ex.what());
+    } catch (const std::exception & ex) {
+      if (!shutting_down_.load()) {
+        RCLCPP_ERROR(node_.get_logger(), "[server] %s failed: %s", startup_stage, ex.what());
       }
     }
   }
@@ -1089,17 +1055,25 @@ private:
   /** @brief Declare and read execution, experience, and telemetry-processing parameters. */
   void loadRuntimeParameters()
   {
-    const std::string default_plan_file_path = ament_index_cpp::get_package_share_directory("fabric_server") + "/plans/default.xml";
+    const std::string default_plan_file_path =
+      ament_index_cpp::get_package_share_directory("fabric_server") + "/plans/default.xml";
 
     node_.declare_parameter("plan_file_path", default_plan_file_path);
     plan_file_path_ = node_.get_parameter("plan_file_path").as_string();
-    if (plan_file_path_.empty())
-    {
+    if (plan_file_path_.empty()) {
       plan_file_path_ = default_plan_file_path;
     }
 
     node_.declare_parameter("experience.enabled", false);
     use_experience_ = node_.get_parameter("experience.enabled").as_bool();
+
+    node_.declare_parameter<std::string>("experience.database_path", "",
+        fabric::experience::databasePathDescriptor());
+    if (use_experience_) {
+      core_db_path_ =
+        fabric::experience::databasePath(node_.get_parameter(
+          "experience.database_path").as_string());
+    }
 
     node_.declare_parameter<bool>("experience.rebuild", false);
     rebuild_experience_ = node_.get_parameter("experience.rebuild").as_bool();
@@ -1110,16 +1084,24 @@ private:
     node_.declare_parameter<std::string>("experience.user_feedback_root_dir", "");
     user_feedback_root_dir_ = node_.get_parameter("experience.user_feedback_root_dir").as_string();
 
+    node_.declare_parameter<std::string>("experience.gui_profile_defaults_path", "");
+    gui_profile_defaults_path_ =
+      node_.get_parameter("experience.gui_profile_defaults_path").as_string();
+
     node_.declare_parameter<bool>("experience.dispatch_terminal_success_only", false);
-    dispatch_terminal_success_only_ = node_.get_parameter("experience.dispatch_terminal_success_only").as_bool();
+    dispatch_terminal_success_only_ =
+      node_.get_parameter("experience.dispatch_terminal_success_only").as_bool();
 
     node_.declare_parameter<int>("experience.telemetry.retention_seconds", 300);
-    const int telemetry_retention_seconds = node_.get_parameter("experience.telemetry.retention_seconds").as_int();
-    telemetry_retention_seconds_ = telemetry_retention_seconds > 0 ? telemetry_retention_seconds : 300;
+    const int telemetry_retention_seconds =
+      node_.get_parameter("experience.telemetry.retention_seconds").as_int();
+    telemetry_retention_seconds_ = telemetry_retention_seconds >
+      0 ? telemetry_retention_seconds : 300;
     telemetry_aggregator_.configureRetentionSeconds(telemetry_retention_seconds_);
 
     node_.declare_parameter<double>("experience.telemetry.monitor_poll_frequency_hz", 2.0);
-    monitor_poll_frequency_hz_ = node_.get_parameter("experience.telemetry.monitor_poll_frequency_hz").as_double();
+    monitor_poll_frequency_hz_ =
+      node_.get_parameter("experience.telemetry.monitor_poll_frequency_hz").as_double();
 
     node_.declare_parameter<int>("validation.discovery_timeout_sec", 5);
   }
@@ -1127,24 +1109,27 @@ private:
   /** @brief Load the ordered validation plugins used before execution. */
   void initializePlanValidationPlugins()
   {
-    node_.declare_parameter<std::vector<std::string>>("validation_plugins", std::vector<std::string>{
-                                                                                "fabric::ParameterValidation",
+    node_.declare_parameter<std::vector<std::string>>("validation_plugins",
+        std::vector<std::string>{
+        "fabric::ParameterValidation",
                                                                             });
-    std::vector<std::string> validation_plugin_names = node_.get_parameter("validation_plugins").as_string_array();
-    if (validation_plugin_names.empty())
-    {
-      throw std::runtime_error("Parameter 'validation_plugins' must contain at least one validation plugin");
+    std::vector<std::string> validation_plugin_names =
+      node_.get_parameter("validation_plugins").as_string_array();
+    if (validation_plugin_names.empty()) {
+      throw std::runtime_error(
+          "Parameter 'validation_plugins' must contain at least one validation plugin");
     }
 
-    for (const auto& validation_plugin_name : validation_plugin_names)
-    {
-      RCLCPP_INFO(node_.get_logger(), "[server] Loading validation plugin: %s", validation_plugin_name.c_str());
+    for (const auto & validation_plugin_name : validation_plugin_names) {
+      RCLCPP_INFO(node_.get_logger(), "[server] Loading validation plugin: %s",
+          validation_plugin_name.c_str());
 
       auto validation_plugin = plan_validation_loader_.createSharedInstance(validation_plugin_name);
       validation_plugin->initialize(node_.shared_from_this());
       plan_validation_plugins_.push_back(validation_plugin);
 
-      RCLCPP_INFO(node_.get_logger(), "[server] Initialized validation plugin: %s", validation_plugin_name.c_str());
+      RCLCPP_INFO(node_.get_logger(), "[server] Initialized validation plugin: %s",
+          validation_plugin_name.c_str());
     }
   }
 
@@ -1154,12 +1139,14 @@ private:
     node_.declare_parameter("parsing_plugin", "fabric::XMLParser");
     const std::string parsing_plugin_name = node_.get_parameter("parsing_plugin").as_string();
 
-    RCLCPP_INFO(node_.get_logger(), "[server] Loading parsing plugin: %s", parsing_plugin_name.c_str());
+    RCLCPP_INFO(node_.get_logger(), "[server] Loading parsing plugin: %s",
+        parsing_plugin_name.c_str());
 
     parsing_plugin_ = parsing_loader_.createSharedInstance(parsing_plugin_name);
     parsing_plugin_->initialize(node_.shared_from_this());
 
-    RCLCPP_INFO(node_.get_logger(), "[server] Initialized parsing plugin: %s", parsing_plugin_name.c_str());
+    RCLCPP_INFO(node_.get_logger(), "[server] Initialized parsing plugin: %s",
+        parsing_plugin_name.c_str());
   }
 
   /** @brief Load the direct-generation plugin and provide its analysis dependency. */
@@ -1168,73 +1155,81 @@ private:
     node_.declare_parameter("generation_plugin", "fabric::PromptToolsGenerator");
     const std::string generation_plugin_name = node_.get_parameter("generation_plugin").as_string();
 
-    RCLCPP_INFO(node_.get_logger(), "[server] Loading generation plugin: %s", generation_plugin_name.c_str());
+    RCLCPP_INFO(node_.get_logger(), "[server] Loading generation plugin: %s",
+        generation_plugin_name.c_str());
 
     generation_plugin_ = generation_loader_.createSharedInstance(generation_plugin_name);
     generation_plugin_->configureAnalysis(llm_analysis_plugin_);
     generation_plugin_->initialize(node_.shared_from_this());
 
-    RCLCPP_INFO(node_.get_logger(), "[server] Initialized generation plugin: %s", generation_plugin_name.c_str());
+    RCLCPP_INFO(node_.get_logger(), "[server] Initialized generation plugin: %s",
+        generation_plugin_name.c_str());
   }
 
   /** @brief Load the analysis plugin shared by generation, monitors, and experience. */
   void initializeLlmAnalysisPlugin()
   {
     node_.declare_parameter("llm_analysis_plugin", "fabric::PromptToolsLlmAnalysis");
-    const std::string llm_analysis_plugin_name = node_.get_parameter("llm_analysis_plugin").as_string();
+    const std::string llm_analysis_plugin_name =
+      node_.get_parameter("llm_analysis_plugin").as_string();
 
-    RCLCPP_INFO(node_.get_logger(), "[server] Loading llm analysis plugin: %s", llm_analysis_plugin_name.c_str());
+    RCLCPP_INFO(node_.get_logger(), "[server] Loading llm analysis plugin: %s",
+        llm_analysis_plugin_name.c_str());
 
     llm_analysis_plugin_ = llm_analysis_loader_.createSharedInstance(llm_analysis_plugin_name);
     llm_analysis_plugin_->initialize(node_.shared_from_this());
 
-    RCLCPP_INFO(node_.get_logger(), "[server] Initialized llm analysis plugin: %s", llm_analysis_plugin_name.c_str());
+    RCLCPP_INFO(node_.get_logger(), "[server] Initialized llm analysis plugin: %s",
+        llm_analysis_plugin_name.c_str());
   }
 
   /** @brief Load configured telemetry monitors without starting their collection loops. */
   void initializeMonitorPlugins()
   {
-    node_.declare_parameter<std::vector<std::string>>("experience.telemetry.monitor_plugins", std::vector<std::string>{});
-    monitor_plugin_names_ = node_.get_parameter("experience.telemetry.monitor_plugins").as_string_array();
+    node_.declare_parameter<std::vector<std::string>>("experience.telemetry.monitor_plugins",
+        std::vector<std::string>{});
+    monitor_plugin_names_ =
+      node_.get_parameter("experience.telemetry.monitor_plugins").as_string_array();
 
-    for (const auto& monitor_plugin_name : monitor_plugin_names_)
-    {
-      RCLCPP_INFO(node_.get_logger(), "[server] Loading monitor plugin: %s", monitor_plugin_name.c_str());
+    for (const auto & monitor_plugin_name : monitor_plugin_names_) {
+      RCLCPP_INFO(node_.get_logger(), "[server] Loading monitor plugin: %s",
+          monitor_plugin_name.c_str());
 
       auto monitor_plugin = monitor_loader_.createSharedInstance(monitor_plugin_name);
       monitor_plugin->configureAnalysis(llm_analysis_plugin_);
       monitor_plugin->initialize(node_.shared_from_this());
       monitor_plugins_.push_back(monitor_plugin);
 
-      RCLCPP_INFO(node_.get_logger(), "[server] Initialized monitor plugin: %s", monitor_plugin_name.c_str());
+      RCLCPP_INFO(node_.get_logger(), "[server] Initialized monitor plugin: %s",
+          monitor_plugin_name.c_str());
     }
   }
 
   /** @brief Load ordered candidate validators for the experience planning pipeline. */
   void initializeGenerationValidationPlugins()
   {
-    node_.declare_parameter<std::vector<std::string>>(fabric::server::experience_runtime::validationParameterName(use_experience_),
-                                                      std::vector<std::string>{ "fabric::ExtendedCompatibilityValidation",
-                                                                                "fabric::DependencyValidation", "fabric::DataflowValidation",
-                                                                                "fabric::CompatibilityValidation", "fabric::ParameterValidation" });
-    node_.get_parameter(fabric::server::experience_runtime::validationParameterName(use_experience_), validation_plugin_names_);
+    node_.declare_parameter<std::vector<std::string>>(
+        fabric::server::experience_runtime::validationParameterName(use_experience_),
+                                                      std::vector<std::string>{
+        "fabric::ExtendedCompatibilityValidation",
+        "fabric::DependencyValidation", "fabric::DataflowValidation",
+        "fabric::CompatibilityValidation", "fabric::ParameterValidation"});
+    node_.get_parameter(fabric::server::experience_runtime::validationParameterName(
+        use_experience_), validation_plugin_names_);
 
     generation_validation_plugins_.clear();
 
     // Load and initialize each validation plugin specified in the configuration.
-    for (const auto& plugin_name : validation_plugin_names_)
-    {
-      try
-      {
+    for (const auto & plugin_name : validation_plugin_names_) {
+      try {
         auto plugin = validation_loader_.createSharedInstance(plugin_name);
         plugin->initialize(node_.shared_from_this());
         generation_validation_plugins_.push_back(plugin);
 
         RCLCPP_INFO(node_.get_logger(), "Loaded validation plugin: %s", plugin_name.c_str());
-      }
-      catch (const pluginlib::PluginlibException& ex)
-      {
-        RCLCPP_WARN(node_.get_logger(), "Failed to load validation plugin '%s': %s", plugin_name.c_str(), ex.what());
+      } catch (const pluginlib::PluginlibException & ex) {
+        RCLCPP_WARN(node_.get_logger(), "Failed to load validation plugin '%s': %s",
+            plugin_name.c_str(), ex.what());
       }
     }
   }
@@ -1242,59 +1237,64 @@ private:
   /** @brief Resolve configured estimator types and initialize feature-producing plugins. */
   void initializeEstimatorPlugins()
   {
-    const std::vector<std::string> default_estimators = { "fabric::SuccessProbabilityPlugin", "fabric::RuntimePlugin",  "fabric::EnergyPlugin",
-                                                          "fabric::FaultBurdenPlugin",        "fabric::ResourcePlugin", "fabric::UncertaintyPlugin" };
+    const std::vector<std::string> default_estimators = {"fabric::SuccessProbabilityPlugin",
+      "fabric::RuntimePlugin", "fabric::EnergyPlugin",
+      "fabric::FaultBurdenPlugin", "fabric::ResourcePlugin", "fabric::UncertaintyPlugin"};
 
-    const std::vector<std::string> default_estimator_names = { "success", "time", "energy", "fault", "resource", "uncertainty" };
+    const std::vector<std::string> default_estimator_names = {"success", "time", "energy", "fault",
+      "resource", "uncertainty"};
 
     const std::unordered_map<std::string, std::string> default_estimator_types = {
-      { "success", "fabric::SuccessProbabilityPlugin" }, { "time", "fabric::RuntimePlugin" },      { "energy", "fabric::EnergyPlugin" },
-      { "fault", "fabric::FaultBurdenPlugin" },          { "resource", "fabric::ResourcePlugin" }, { "uncertainty", "fabric::UncertaintyPlugin" },
+      {"success", "fabric::SuccessProbabilityPlugin"}, {"time", "fabric::RuntimePlugin"},
+      {"energy", "fabric::EnergyPlugin"},
+      {"fault", "fabric::FaultBurdenPlugin"}, {"resource", "fabric::ResourcePlugin"},
+      {"uncertainty", "fabric::UncertaintyPlugin"},
     };
 
-    node_.declare_parameter<std::vector<std::string>>(fabric::server::experience_runtime::parameterName("RapfsScorerPlugin.estimator_names"),
+    node_.declare_parameter<std::vector<std::string>>(
+        fabric::server::experience_runtime::parameterName("RapfsScorerPlugin.estimator_names"),
                                                       default_estimator_names);
     std::vector<std::string> configured_estimator_names;
-    node_.get_parameter(fabric::server::experience_runtime::parameterName("RapfsScorerPlugin.estimator_names"), configured_estimator_names);
+    node_.get_parameter(fabric::server::experience_runtime::parameterName(
+        "RapfsScorerPlugin.estimator_names"), configured_estimator_names);
 
     // Determine the list of configured estimator plugins based on the configured estimator names.
     std::vector<std::string> configured_plugins;
-    for (const auto& estimator_name : configured_estimator_names)
-    {
+    for (const auto & estimator_name : configured_estimator_names) {
       const auto default_type_it = default_estimator_types.find(estimator_name);
-      const std::string default_type = default_type_it != default_estimator_types.end() ? default_type_it->second : std::string();
-      const std::string type_key = fabric::server::experience_runtime::parameterName("RapfsScorerPlugin.estimators." + estimator_name + ".type");
+      const std::string default_type = default_type_it !=
+        default_estimator_types.end() ? default_type_it->second : std::string();
+      const std::string type_key =
+        fabric::server::experience_runtime::parameterName("RapfsScorerPlugin.estimators." +
+          estimator_name + ".type");
       node_.declare_parameter<std::string>(type_key, default_type);
       const std::string plugin_type = node_.get_parameter(type_key).as_string();
-      if (!plugin_type.empty())
-      {
+      if (!plugin_type.empty()) {
         configured_plugins.push_back(plugin_type);
       }
     }
 
     // Declare and get the list of estimator plugins from the parameter server.
-    node_.declare_parameter<std::vector<std::string>>(fabric::server::experience_runtime::parameterName("estimator_plugins"), default_estimators);
-    node_.get_parameter(fabric::server::experience_runtime::parameterName("estimator_plugins"), estimator_plugin_names_);
+    node_.declare_parameter<std::vector<std::string>>(
+        fabric::server::experience_runtime::parameterName("estimator_plugins"), default_estimators);
+    node_.get_parameter(fabric::server::experience_runtime::parameterName("estimator_plugins"),
+        estimator_plugin_names_);
 
-    if (!configured_plugins.empty())
-    {
+    if (!configured_plugins.empty()) {
       estimator_plugin_names_ = configured_plugins;
     }
 
     // Load and initialize the estimator plugins.
     estimator_plugins_.clear();
-    for (const auto& plugin_name : estimator_plugin_names_)
-    {
-      try
-      {
+    for (const auto & plugin_name : estimator_plugin_names_) {
+      try {
         auto plugin = estimator_loader_.createSharedInstance(plugin_name);
         plugin->initialize(node_.shared_from_this());
         estimator_plugins_.push_back(plugin);
         RCLCPP_INFO(node_.get_logger(), "Loaded estimator plugin: %s", plugin_name.c_str());
-      }
-      catch (const pluginlib::PluginlibException& ex)
-      {
-        RCLCPP_WARN(node_.get_logger(), "Failed to load estimator plugin '%s': %s", plugin_name.c_str(), ex.what());
+      } catch (const pluginlib::PluginlibException & ex) {
+        RCLCPP_WARN(node_.get_logger(), "Failed to load estimator plugin '%s': %s",
+            plugin_name.c_str(), ex.what());
       }
     }
   }
@@ -1302,8 +1302,10 @@ private:
   /** @brief Load the scorer and connect it to the core and active estimators. */
   void initializeScorerPlugin()
   {
-    node_.declare_parameter<std::string>(fabric::server::experience_runtime::parameterName("scorer_plugin"), "fabric::RapfsScorerPlugin");
-    node_.get_parameter(fabric::server::experience_runtime::parameterName("scorer_plugin"), scorer_plugin_name_);
+    node_.declare_parameter<std::string>(fabric::server::experience_runtime::parameterName(
+        "scorer_plugin"), "fabric::RapfsScorerPlugin");
+    node_.get_parameter(fabric::server::experience_runtime::parameterName("scorer_plugin"),
+        scorer_plugin_name_);
 
     scorer_plugin_ = scorer_loader_.createSharedInstance(scorer_plugin_name_);
     scorer_plugin_->initialize(node_.shared_from_this());
@@ -1314,25 +1316,35 @@ private:
   /** @brief Read retry limits and validation-finding policies for planning refinement. */
   void initializePlanningRefinementConfig()
   {
-    const std::string planner_parameter_namespace = fabric::server::experience_runtime::pluginParameterNamespace(planner_plugin_name_);
+    const std::string planner_parameter_namespace =
+      fabric::server::experience_runtime::pluginParameterNamespace(planner_plugin_name_);
     const std::string max_attempts_key = planner_parameter_namespace + ".refinement.max_attempts";
-    const std::string retry_on_penalty_key = planner_parameter_namespace + ".refinement.retry_on_penalty_findings";
-    const std::string retry_on_warning_key = planner_parameter_namespace + ".refinement.retry_on_warning_findings";
+    const std::string retry_on_penalty_key = planner_parameter_namespace +
+      ".refinement.retry_on_penalty_findings";
+    const std::string retry_on_warning_key = planner_parameter_namespace +
+      ".refinement.retry_on_warning_findings";
 
     node_.declare_parameter<int>(max_attempts_key, planning_refinement_max_attempts_);
-    node_.declare_parameter<bool>(retry_on_penalty_key, planning_refinement_retry_on_penalty_findings_);
-    node_.declare_parameter<bool>(retry_on_warning_key, planning_refinement_retry_on_warning_findings_);
+    node_.declare_parameter<bool>(retry_on_penalty_key,
+        planning_refinement_retry_on_penalty_findings_);
+    node_.declare_parameter<bool>(retry_on_warning_key,
+        planning_refinement_retry_on_warning_findings_);
 
-    planning_refinement_max_attempts_ = std::max(0, static_cast<int>(node_.get_parameter(max_attempts_key).as_int()));
-    planning_refinement_retry_on_penalty_findings_ = node_.get_parameter(retry_on_penalty_key).as_bool();
-    planning_refinement_retry_on_warning_findings_ = node_.get_parameter(retry_on_warning_key).as_bool();
+    planning_refinement_max_attempts_ = std::max(0,
+        static_cast<int>(node_.get_parameter(max_attempts_key).as_int()));
+    planning_refinement_retry_on_penalty_findings_ =
+      node_.get_parameter(retry_on_penalty_key).as_bool();
+    planning_refinement_retry_on_warning_findings_ =
+      node_.get_parameter(retry_on_warning_key).as_bool();
   }
 
   /** @brief Load and initialize the configured experience planner. */
   void initializePlannerPlugin()
   {
-    node_.declare_parameter<std::string>(fabric::server::experience_runtime::parameterName("planner_plugin"), "fabric::PlanningPlugin");
-    node_.get_parameter(fabric::server::experience_runtime::parameterName("planner_plugin"), planner_plugin_name_);
+    node_.declare_parameter<std::string>(fabric::server::experience_runtime::parameterName(
+        "planner_plugin"), "fabric::PlanningPlugin");
+    node_.get_parameter(fabric::server::experience_runtime::parameterName("planner_plugin"),
+        planner_plugin_name_);
 
     planner_plugin_ = planner_loader_.createSharedInstance(planner_plugin_name_);
     planner_plugin_->initialize(node_.shared_from_this());
@@ -1343,8 +1355,7 @@ private:
   void initializeFabricExperienceRuntime()
   {
     // If the experience runtime is not being used, skip initialization.
-    if (!use_experience_)
-    {
+    if (!use_experience_) {
       return;
     }
 
@@ -1352,14 +1363,16 @@ private:
     node_.declare_parameter("experience.core_plugin", "fabric::KnowledgeCoreGraphRag");
     core_plugin_name = node_.get_parameter("experience.core_plugin").as_string();
 
-    RCLCPP_INFO(node_.get_logger(), "[server] Loading knowledge core plugin: %s", core_plugin_name.c_str());
+    RCLCPP_INFO(node_.get_logger(), "[server] Loading knowledge core plugin: %s",
+        core_plugin_name.c_str());
 
-    const bool should_attempt_persisted_load = !rebuild_experience_ && fabric::server::experience_runtime::hasPersistedCoreDb(core_db_path_);
+    const bool should_attempt_persisted_load = !rebuild_experience_ &&
+      fabric::server::experience_runtime::hasPersistedCoreDb(core_db_path_);
 
     // Determine if we should attempt to load the persisted core database.
-    if (rebuild_experience_)
-    {
-      fabric::server::experience_runtime::removePersistedCoreDbIfSupported(node_.get_logger(), core_plugin_name, core_db_path_);
+    if (rebuild_experience_) {
+      fabric::server::experience_runtime::removePersistedCoreDbIfSupported(node_.get_logger(),
+          core_plugin_name, core_db_path_);
     }
 
     // Create and initialize the core plugin instance.
@@ -1367,33 +1380,32 @@ private:
     core_plugin_->configureAnalysis(llm_analysis_plugin_);
     core_plugin_->initialize(node_.shared_from_this());
 
-    RCLCPP_INFO(node_.get_logger(), "[server] Initialized knowledge core plugin: %s", core_plugin_name.c_str());
+    RCLCPP_INFO(node_.get_logger(), "[server] Initialized knowledge core plugin: %s",
+        core_plugin_name.c_str());
 
     bool loaded_from_db = false;
 
     // Attempt to load the core plugin from the persisted database if available.
-    if (should_attempt_persisted_load)
-    {
-      RCLCPP_INFO(node_.get_logger(), "Reusing persisted core database; skipping startup capability metadata collection.");
-      try
-      {
+    if (should_attempt_persisted_load) {
+      RCLCPP_INFO(node_.get_logger(),
+          "Reusing persisted core database; skipping startup capability metadata collection.");
+      try {
         RCLCPP_INFO(node_.get_logger(), "Attempting to load core plugin from persisted database.");
 
         core_plugin_->load(capabilities_);
         loaded_from_db = true;
 
         RCLCPP_INFO(node_.get_logger(), "Core plugin loaded from persisted database.");
-      }
-      catch (const std::exception& ex)
-      {
-        RCLCPP_WARN(node_.get_logger(), "Failed to load core plugin from persisted database: %s", ex.what());
+      } catch (const std::exception & ex) {
+        RCLCPP_WARN(node_.get_logger(), "Failed to load core plugin from persisted database: %s",
+            ex.what());
       }
     }
 
     // If the core plugin was not loaded from the persisted database, build it with the collected capabilities.
-    if (!loaded_from_db)
-    {
-      RCLCPP_INFO(node_.get_logger(), "Core plugin not loaded from persisted database; collecting capabilities and building plugin.");
+    if (!loaded_from_db) {
+      RCLCPP_INFO(node_.get_logger(),
+          "Core plugin not loaded from persisted database; collecting capabilities and building plugin.");
 
       collect_capabilities_if_needed();
       core_plugin_->build(capabilities_);
@@ -1401,12 +1413,51 @@ private:
       RCLCPP_INFO(node_.get_logger(), "Core plugin built with capability information.");
     }
 
+    if (fabric::server::experience_runtime::isKnowledgeCoreGraphRagPlugin(core_plugin_name)) {
+      try {
+        experience_graph_snapshot_ = std::make_shared<const fabric::server::experience_graph::Snapshot>(
+          fabric::server::experience_graph::capture(core_db_path_));
+      } catch (const std::exception & error) {
+        RCLCPP_WARN(node_.get_logger(), "Experience graph inspection is unavailable: %s",
+            error.what());
+      }
+    }
+
     // Load and initialize the remaining plugins and configurations.
     initializePlannerPlugin();
+    const auto audit_root = fabric::server::experience_runtime::plannerPromptAuditPath(node_,
+        planner_plugin_name_);
+    if (audit_root) {
+      experience_audit_root_ = std::filesystem::absolute(*audit_root).lexically_normal();
+    }
+    experience_generated_plans_root_ = std::filesystem::absolute(
+      fabric::server::feedback::resolveUserFeedbackRootDir(
+        buildUserFeedbackContext())).lexically_normal();
     initializeGenerationValidationPlugins();
     initializeEstimatorPlugins();
     initializeScorerPlugin();
     initializePlanningRefinementConfig();
+
+    if (!gui_profile_defaults_path_.empty()) {
+      try {
+        const auto audit_path = fabric::server::experience_runtime::plannerPromptAuditPath(node_,
+            planner_plugin_name_);
+        const auto generated_plans =
+          fabric::server::feedback::resolveUserFeedbackRootDir(buildUserFeedbackContext());
+        const auto document =
+          fabric::server::experience_runtime::guiProfileDefaults(core_plugin_name, core_db_path_,
+            planner_plugin_name_,
+                                                                                     audit_path,
+            generated_plans);
+        fabric::server::experience_runtime::writeGuiProfileDefaults(gui_profile_defaults_path_,
+            document);
+        RCLCPP_INFO(node_.get_logger(), "Wrote GUI profile defaults: %s",
+            gui_profile_defaults_path_.c_str());
+      } catch (const std::exception & ex) {
+        RCLCPP_WARN(node_.get_logger(), "Could not write GUI profile defaults %s: %s",
+            gui_profile_defaults_path_.c_str(), ex.what());
+      }
+    }
 
     // Consume any persisted user feedback to initialize the feedback context.
     fabric::server::feedback::consumePersistedUserFeedback(buildUserFeedbackContext());
@@ -1424,9 +1475,9 @@ private:
   {
     // Load the starter plan from the specified plan file.
     fabric::plan::Plan starter_plan;
-    if (!parsing_plugin_->load_file(plan_file_path_, starter_plan))
-    {
-      RCLCPP_ERROR(node_.get_logger(), "[server] Failed to load default plan from file: %s", plan_file_path_.c_str());
+    if (!parsing_plugin_->load_file(plan_file_path_, starter_plan)) {
+      RCLCPP_ERROR(node_.get_logger(), "[server] Failed to load default plan from file: %s",
+          plan_file_path_.c_str());
       throw fabric::fabric_exception("Failed to load default plan");
     }
 
@@ -1446,8 +1497,7 @@ private:
 
     // Start the background thread for handling startup tasks.
     startup_thread_ = std::thread(&FabricRuntime::wait_for_capabilities_and_experience, this);
-    if (use_experience_)
-    {
+    if (use_experience_) {
       monitor_ingestion_thread_ = std::thread(&FabricRuntime::processMonitorTelemetry, this);
     }
   }
@@ -1456,10 +1506,10 @@ private:
   void startMonitorPlugins()
   {
     // Iterate through all configured monitor plugins and start them.
-    for (const auto& monitor_plugin : monitor_plugins_)
-    {
+    for (const auto & monitor_plugin : monitor_plugins_) {
       monitor_plugin->start();
-      RCLCPP_INFO(node_.get_logger(), "[server] Started monitor plugin: %s", monitor_plugin->getName().c_str());
+      RCLCPP_INFO(node_.get_logger(), "[server] Started monitor plugin: %s",
+          monitor_plugin->getName().c_str());
     }
   }
 
@@ -1467,17 +1517,15 @@ private:
   void stopMonitorPlugins()
   {
     // Iterate through all configured monitor plugins in reverse order and stop them.
-    for (auto it = monitor_plugins_.rbegin(); it != monitor_plugins_.rend(); ++it)
-    {
-      try
-      {
+    for (auto it = monitor_plugins_.rbegin(); it != monitor_plugins_.rend(); ++it) {
+      try {
         // Stop the current monitor plugin.
         (*it)->stop();
-        RCLCPP_INFO(node_.get_logger(), "[server] Stopped monitor plugin: %s", (*it)->getName().c_str());
-      }
-      catch (const std::exception& ex)
-      {
-        RCLCPP_WARN(node_.get_logger(), "[server] Failed to stop monitor plugin %s: %s", (*it)->getName().c_str(), ex.what());
+        RCLCPP_INFO(node_.get_logger(), "[server] Stopped monitor plugin: %s",
+          (*it)->getName().c_str());
+      } catch (const std::exception & ex) {
+        RCLCPP_WARN(node_.get_logger(), "[server] Failed to stop monitor plugin %s: %s",
+          (*it)->getName().c_str(), ex.what());
       }
     }
   }
@@ -1488,22 +1536,20 @@ private:
    * @param data Battery, resource, component-status, or system-status payload.
    * @throws std::runtime_error If the payload type is unsupported.
    */
-  void ingestMonitorPayload(const std::string& monitor_name, const std::any& data)
+  void ingestMonitorPayload(const std::string & monitor_name, const std::any & data)
   {
     // Handle telemetry data based on its type.
-    if (const auto* battery = std::any_cast<fabric::monitor::BatteryData>(&data))
-    {
+    if (const auto * battery = std::any_cast<fabric::monitor::BatteryData>(&data)) {
       // Update the battery percentage from the telemetry data.
       battery_percentage_ = battery->percentage;
-      for (const auto& warning : battery->warnings)
-      {
+      for (const auto & warning : battery->warnings) {
         // Remember each warning from the battery telemetry data.
         telemetry_aggregator_.rememberTelemetryRecord(
             TelemetryRecord{
-                warning.timestamp,
-                "battery",
-                warning.description,
-                fabric::server::telemetry::labelForMonitoringStatus(warning.status),
+            warning.timestamp,
+            "battery",
+            warning.description,
+            fabric::server::telemetry::labelForMonitoringStatus(warning.status),
             },
             node_.now().nanoseconds());
       }
@@ -1511,41 +1557,37 @@ private:
     }
 
     // Handle resource snapshot telemetry data.
-    if (const auto* snapshots = std::any_cast<std::vector<capabilities2_msgs::msg::LaunchResourceList>>(&data))
-    {
+    if (const auto * snapshots = std::any_cast<std::vector<capabilities2_msgs::msg::LaunchResourceList>>(&data)) {
       telemetry_aggregator_.ingestResourceSnapshots(*snapshots);
       return;
     }
 
     // Handle monitor status telemetry data.
-    try
-    {
-      telemetry_aggregator_.ingestMonitorStatuses(monitor_name, std::any_cast<std::map<std::string, fabric::ComponentStatus>>(data),
+    try {
+      telemetry_aggregator_.ingestMonitorStatuses(monitor_name,
+          std::any_cast<std::map<std::string, fabric::ComponentStatus>>(data),
                                                   node_.now().nanoseconds());
       return;
-    }
-    catch (const std::bad_any_cast&)
-    {
+    } catch (const std::bad_any_cast &) {
     }
 
     // Handle system status telemetry data.
-    try
-    {
+    try {
       // Ingest the system status telemetry data and update the capability statuses.
-      auto capability_statuses = telemetry_aggregator_.ingestSystemStatuses(std::any_cast<std::vector<SystemStatus>>(data), node_.now().nanoseconds(),
-                                                                            battery_percentage_ >= 0.0, battery_percentage_);
-      if (use_experience_ && !capability_statuses.empty())
-      {
+      auto capability_statuses =
+        telemetry_aggregator_.ingestSystemStatuses(std::any_cast<std::vector<SystemStatus>>(data),
+          node_.now().nanoseconds(),
+                                                                            battery_percentage_ >=
+          0.0, battery_percentage_);
+      if (use_experience_ && !capability_statuses.empty()) {
         // Enqueue each capability status for further processing.
-        for (auto& status : capability_statuses)
-        {
-          fabric::server::status::enqueueSystemStatus(system_status_mutex_, system_status_cv_, system_status_records_, std::move(status));
+        for (auto & status : capability_statuses) {
+          fabric::server::status::enqueueSystemStatus(system_status_mutex_, system_status_cv_,
+              system_status_records_, std::move(status));
         }
       }
       return;
-    }
-    catch (const std::bad_any_cast&)
-    {
+    } catch (const std::bad_any_cast &) {
     }
 
     throw std::runtime_error("unsupported telemetry payload");
@@ -1555,25 +1597,22 @@ private:
   void processMonitorTelemetry()
   {
     // Determine the safe frequency for processing monitor telemetry data.
-    const double safe_frequency = monitor_poll_frequency_hz_ > 0.0 ? monitor_poll_frequency_hz_ : 2.0;
+    const double safe_frequency = monitor_poll_frequency_hz_ >
+      0.0 ? monitor_poll_frequency_hz_ : 2.0;
     const auto period = std::chrono::milliseconds(static_cast<int>(1000.0 / safe_frequency));
 
-    while (!shutting_down_.load() && rclcpp::ok())
-    {
+    while (!shutting_down_.load() && rclcpp::ok()) {
       // Iterate over all monitor plugins and ingest their telemetry data.
-      for (const auto& monitor_plugin : monitor_plugins_)
-      {
-        try
-        {
+      for (const auto & monitor_plugin : monitor_plugins_) {
+        try {
           // Ingest the telemetry payload from the monitor plugin.
           ingestMonitorPayload(monitor_plugin->getName(), monitor_plugin->getData());
-        }
-        catch (const std::exception& ex)
-        {
+        } catch (const std::exception & ex) {
           // Log a warning if telemetry ingestion fails for the monitor plugin.
-          if (!shutting_down_.load())
-          {
-            RCLCPP_WARN(node_.get_logger(), "[server] Monitor plugin %s telemetry ingestion failed: %s", monitor_plugin->getName().c_str(),
+          if (!shutting_down_.load()) {
+            RCLCPP_WARN(node_.get_logger(),
+                "[server] Monitor plugin %s telemetry ingestion failed: %s",
+                monitor_plugin->getName().c_str(),
                         ex.what());
           }
         }
@@ -1588,41 +1627,36 @@ private:
   void start_execution_process_thread()
   {
     // Check if the capabilities are ready and the server is not shutting down.
-    if (!capabilities_ready_.load() || shutting_down_.load())
-    {
+    if (!capabilities_ready_.load() || shutting_down_.load()) {
       return;
     }
 
     // If experience is enabled and not ready, do not start the execution process thread.
-    if (use_experience_ && !experience_ready_.load())
-    {
+    if (use_experience_ && !experience_ready_.load()) {
       return;
     }
 
     // Check if there are any queued plans to process.
-    if (!hasQueuedPlans())
-    {
+    if (!hasQueuedPlans()) {
       return;
     }
 
     // Acquire the lock for the process thread to ensure only one thread is running at a time.
     std::lock_guard<std::mutex> process_lock(process_thread_mutex_);
-    if (process_thread_running_.load())
-    {
+    if (process_thread_running_.load()) {
       return;
     }
 
     // If the process thread is joinable, join it before starting a new one.
-    if (process_thread_.joinable())
-    {
+    if (process_thread_.joinable()) {
       process_thread_.join();
     }
 
     // Start the execution process thread.
     process_thread_running_.store(true);
     process_thread_ = std::thread([this]() {
-      execution_process();
-      process_thread_running_.store(false);
+          execution_process();
+          process_thread_running_.store(false);
     });
   }
 
@@ -1636,31 +1670,38 @@ private:
       &user_feedback_file_mutex_,
       consume_feedback_,
       {
-          [this]() { return node_.now(); },
-          [this](const fabric::server::feedback::PlanNodeScoreExplanationQuery& query) {
-            return core_plugin_->readSelectedPlanScoreExplanationBundle(query);
-          },
-          [this](const fabric::server::feedback::PlanFeedbackRecord& feedback) { return core_plugin_->recordPlanFeedback(feedback); },
-          [this](const fabric::server::feedback::CandidatePlanSkillAttribution& attribution) {
-            return core_plugin_->recordCandidatePlanSkillAttribution(attribution);
-          },
-          [this](const fabric::server::feedback::ScoringEpochRecord& record) { return core_plugin_->recordScoringEpoch(record); },
+        [this]() {return node_.now();},
+        [this](const fabric::server::feedback::PlanNodeScoreExplanationQuery & query) {
+          return core_plugin_->readSelectedPlanScoreExplanationBundle(query);
+        },
+        [this](const fabric::server::feedback::PlanFeedbackRecord & feedback) {
+          return core_plugin_->recordPlanFeedback(feedback);
+        },
+        [this](const fabric::server::feedback::CandidatePlanSkillAttribution & attribution) {
+          return core_plugin_->recordCandidatePlanSkillAttribution(attribution);
+        },
+        [this](const fabric::server::feedback::ScoringEpochRecord & record) {
+          return core_plugin_->recordScoringEpoch(record);
+        },
       }
     };
   }
 
   /** @brief Generate candidates and apply validation-driven refinement up to the retry limit. */
-  std::vector<PlanningResult> generateAndValidateCandidatePlans(const PlanningRequest& request)
+  std::vector<PlanningResult> generateAndValidateCandidatePlans(const PlanningRequest & request)
   {
     // Generate the initial planning result using the planner plugin.
-    PlanningResult planning_result = planner_plugin_->plan(request, capabilities_, *core_plugin_, *parsing_plugin_);
+    PlanningResult planning_result = planner_plugin_->plan(request, capabilities_, *core_plugin_,
+        *parsing_plugin_);
     std::vector<PlanningResult> generation_results;
 
     validatePlanningResult(request, planning_result);
     generation_results.push_back(planning_result);
 
-    for (int refinement_attempt = 1; refinement_attempt <= planning_refinement_max_attempts_ && shouldRefinePlanningResult(planning_result);
-         ++refinement_attempt)
+    for (int refinement_attempt = 1;
+      refinement_attempt <= planning_refinement_max_attempts_ &&
+      shouldRefinePlanningResult(planning_result);
+      ++refinement_attempt)
     {
       const PlanningRefinementRequest refinement_request{
         request,
@@ -1668,7 +1709,8 @@ private:
         fabric::server::planning::buildValidationCritique(planning_result),
         refinement_attempt,
       };
-      planning_result = planner_plugin_->refinePlan(refinement_request, capabilities_, *core_plugin_, *parsing_plugin_);
+      planning_result = planner_plugin_->refinePlan(refinement_request, capabilities_,
+          *core_plugin_, *parsing_plugin_);
       validatePlanningResult(request, planning_result);
       generation_results.push_back(planning_result);
     }
@@ -1677,26 +1719,29 @@ private:
   }
 
   /** @brief Apply selection policy and persist attribution and pending execution-feedback state. */
-  bool promoteIntegratedSelectionForDispatch(const PlanningRequest& request, PlanningResult& planning_result)
+  bool promoteIntegratedSelectionForDispatch(
+    const PlanningRequest & request,
+    PlanningResult & planning_result)
   {
-    if (planning_result.selected_candidate_plan_id.empty())
-    {
+    if (planning_result.selected_candidate_plan_id.empty()) {
       return false;
     }
 
-    if (dispatch_terminal_success_only_ && !selectedPlanCanDispatch(planning_result))
-    {
+    if (dispatch_terminal_success_only_ && !selectedPlanCanDispatch(planning_result)) {
       return false;
     }
 
     markSelectedCandidate(request, planning_result);
     queuePendingSelectedPlan(request, planning_result);
-    fabric::server::feedback::persistSelectedPlanUserFeedback(buildUserFeedbackContext(), request, planning_result);
+    fabric::server::feedback::persistSelectedPlanUserFeedback(buildUserFeedbackContext(), request,
+        planning_result);
     return true;
   }
 
   /** @brief Clear selected plan data and retain the explanation for selection failure. */
-  void clearIntegratedSelection(PlanningResult& planning_result, const std::string& selected_reasoning)
+  void clearIntegratedSelection(
+    PlanningResult & planning_result,
+    const std::string & selected_reasoning)
   {
     planning_result.selected_reasoning = selected_reasoning;
     planning_result.selected_candidate_plan_id.clear();
@@ -1709,11 +1754,11 @@ private:
     RCLCPP_INFO(node_.get_logger(), "Fabric telemetry feedback processing started.");
 
     // Main processing loop
-    while (rclcpp::ok())
-    {
+    while (rclcpp::ok()) {
       SystemStatus status;
 
-      if (!fabric::server::status::waitPopSystemStatus(system_status_mutex_, system_status_cv_, system_status_records_, shutting_down_, status))
+      if (!fabric::server::status::waitPopSystemStatus(system_status_mutex_, system_status_cv_,
+          system_status_records_, shutting_down_, status))
       {
         return;
       }
@@ -1724,15 +1769,17 @@ private:
       RCLCPP_INFO(node_.get_logger(),
                   "Injected Fabric system status into Fabric scoring core: %s kill_state=%s active_capabilities=%zu incomplete_capabilities=%zu "
                   "reason=%s",
-                  fabric::server::status::summarizeSystemStatus(status).c_str(), fabric::server::status::shutdownSafetyLabel(shutdown_safety.state),
-                  shutdown_safety.active_capabilities, shutdown_safety.incomplete_capabilities, shutdown_safety.reason.c_str());
+                  fabric::server::status::summarizeSystemStatus(status).c_str(),
+          fabric::server::status::shutdownSafetyLabel(shutdown_safety.state),
+                  shutdown_safety.active_capabilities, shutdown_safety.incomplete_capabilities,
+          shutdown_safety.reason.c_str());
       persistTerminalPlanFeedback(status);
     }
     RCLCPP_INFO(node_.get_logger(), "Fabric telemetry feedback processing complete.");
   }
 
   /** @brief Append a plan under the queue lock and emit its initial status. */
-  void enqueuePlan(const fabric::plan::Plan& plan)
+  void enqueuePlan(const fabric::plan::Plan & plan)
   {
     {
       std::lock_guard<std::mutex> lock(queue_mutex_);
@@ -1750,11 +1797,10 @@ private:
   }
 
   /** @brief Copy and remove the next queued plan, returning false when the queue is empty. */
-  bool tryDequeueNextPlan(fabric::plan::Plan& plan)
+  bool tryDequeueNextPlan(fabric::plan::Plan & plan)
   {
     std::lock_guard<std::mutex> lock(queue_mutex_);
-    if (plan_queue_.empty())
-    {
+    if (plan_queue_.empty()) {
       return false;
     }
 
@@ -1764,15 +1810,13 @@ private:
   }
 
   /** @brief Mark a queued plan cancelled and return its bond ID if a matching plan exists. */
-  bool tryCancelQueuedPlan(const std::string& plan_id, std::string& bond_id_to_cancel)
+  bool tryCancelQueuedPlan(const std::string & plan_id, std::string & bond_id_to_cancel)
   {
     std::optional<fabric::plan::Plan> cancelled_plan;
     {
       std::lock_guard<std::mutex> lock(queue_mutex_);
-      for (auto& plan : plan_queue_)
-      {
-        if (plan.plan_id == plan_id)
-        {
+      for (auto & plan : plan_queue_) {
+        if (plan.plan_id == plan_id) {
           plan.status = fabric::plan::Status::CANCELLED;
           bond_id_to_cancel = plan.bond_id;
           cancelled_plan = plan;
@@ -1781,8 +1825,7 @@ private:
       }
     }
 
-    if (cancelled_plan.has_value())
-    {
+    if (cancelled_plan.has_value()) {
       publishPlanStatus(*cancelled_plan);
       return true;
     }
@@ -1839,16 +1882,13 @@ private:
   }
 
   /** @brief Run ordered candidate validators, stopping at each candidate's first rejection. */
-  void validatePlanningResult(const PlanningRequest& request, PlanningResult& planning_result)
+  void validatePlanningResult(const PlanningRequest & request, PlanningResult & planning_result)
   {
-    for (auto& candidate : planning_result.candidates)
-    {
+    for (auto & candidate : planning_result.candidates) {
       candidate.validation = CandidateValidationSummary{};
-      for (const auto& validation_plugin : generation_validation_plugins_)
-      {
+      for (const auto & validation_plugin : generation_validation_plugins_) {
         validation_plugin->validate(request, capabilities_, candidate);
-        if (candidate.validation.rejected)
-        {
+        if (candidate.validation.rejected) {
           break;
         }
       }
@@ -1859,8 +1899,7 @@ private:
   void collect_capabilities_if_needed()
   {
     std::lock_guard<std::mutex> lock(capabilities_mutex_);
-    if (!capabilities_.empty())
-    {
+    if (!capabilities_.empty()) {
       return;
     }
 
@@ -1871,40 +1910,51 @@ private:
   }
 
   /** @brief Evaluate whether validation findings satisfy the configured refinement policy. */
-  bool shouldRefinePlanningResult(const PlanningResult& planning_result) const
+  bool shouldRefinePlanningResult(const PlanningResult & planning_result) const
   {
-    return fabric::server::planning::shouldRefinePlanningResult(planning_result, planning_refinement_retry_on_penalty_findings_,
+    return fabric::server::planning::shouldRefinePlanningResult(planning_result,
+        planning_refinement_retry_on_penalty_findings_,
                                                                 planning_refinement_retry_on_warning_findings_);
   }
 
   /** @brief Check whether the selected candidate satisfies terminal-success dispatch requirements. */
-  bool selectedPlanCanDispatch(const PlanningResult& planning_result) const
+  bool selectedPlanCanDispatch(const PlanningResult & planning_result) const
   {
     return fabric::server::planning::selectedPlanCanDispatch(planning_result);
   }
 
   /** @brief Persist selected-candidate attribution and score explanation artifacts. */
-  void markSelectedCandidate(const PlanningRequest& request, const PlanningResult& planning_result)
+  void markSelectedCandidate(
+    const PlanningRequest & request,
+    const PlanningResult & planning_result)
   {
-    fabric::server::feedback::recordSelectedCandidateArtifacts(*core_plugin_, request, planning_result);
+    fabric::server::feedback::recordSelectedCandidateArtifacts(*core_plugin_, request,
+        planning_result);
   }
 
   /** @brief Track a selected candidate until telemetry supplies its execution plan identity. */
-  void queuePendingSelectedPlan(const PlanningRequest& request, const PlanningResult& planning_result)
+  void queuePendingSelectedPlan(
+    const PlanningRequest & request,
+    const PlanningResult & planning_result)
   {
-    fabric::server::planning::queuePendingSelectedPlan(planning_state_mutex_, pending_generated_plans_, request, planning_result);
+    fabric::server::planning::queuePendingSelectedPlan(planning_state_mutex_,
+        pending_generated_plans_, request, planning_result);
   }
 
   /** @brief Parse supplied XML into a candidate with core-backed skill metadata for scoring. */
-  CandidatePlan parseCandidatePlanForScoring(const PlanningRequest& request, const std::string& candidate_plan_id, const std::string& plan_xml) const
+  CandidatePlan parseCandidatePlanForScoring(
+    const PlanningRequest & request,
+    const std::string & candidate_plan_id, const std::string & plan_xml) const
   {
-    return fabric::server::planning::parseCandidatePlanForScoring(*core_plugin_, *parsing_plugin_, request, candidate_plan_id, plan_xml);
+    return fabric::server::planning::parseCandidatePlanForScoring(*core_plugin_, *parsing_plugin_,
+        request, candidate_plan_id, plan_xml);
   }
 
   /** @brief Finalize terminal plan feedback once and release its aggregated execution evidence. */
-  void persistTerminalPlanFeedback(const SystemStatus& status)
+  void persistTerminalPlanFeedback(const SystemStatus & status)
   {
-    if (fabric::server::feedback::finalizeTerminalPlanFeedback(*core_plugin_, planning_state_mutex_, pending_generated_plans_,
+    if (fabric::server::feedback::finalizeTerminalPlanFeedback(*core_plugin_, planning_state_mutex_,
+        pending_generated_plans_,
                                                                finalized_plan_feedback_, status))
     {
       telemetry_aggregator_.eraseExecutionStatus(status.plan_id);
@@ -1919,7 +1969,7 @@ private:
     std::shared_ptr<std::atomic<bool>> finished;
   };
 
-  rclcpp::Node& node_;
+  rclcpp::Node & node_;
   StatusCallback status_callback_;
   std::mutex generation_workers_mutex_;
   std::mutex generation_operation_mutex_;
@@ -1934,11 +1984,11 @@ private:
 
   /** Current plan being processed */
   fabric::plan::Plan current_plan_;
-  bool current_plan_connections_complete_{ false };
+  bool current_plan_connections_complete_{false};
   CurrentPlanSnapshotStore current_plan_snapshot_;
 
   /** Current plan related synchronization */
-  bool plan_completed_{ false };
+  bool plan_completed_{false};
   std::mutex plan_mutex_;
   std::condition_variable plan_cv_;
 
@@ -1946,15 +1996,15 @@ private:
   std::thread startup_thread_;
   std::thread process_thread_;
   std::mutex process_thread_mutex_;
-  std::atomic<bool> capabilities_ready_{ false };
-  std::atomic<bool> experience_ready_{ false };
+  std::atomic<bool> capabilities_ready_{false};
+  std::atomic<bool> experience_ready_{false};
 
-  bool use_experience_{ false };
-  bool rebuild_experience_{ false };
+  bool use_experience_{false};
+  bool rebuild_experience_{false};
 
-  std::atomic<bool> process_thread_running_{ false };
-  std::atomic<bool> startup_complete_{ false };
-  std::atomic<bool> shutting_down_{ false };
+  std::atomic<bool> process_thread_running_{false};
+  std::atomic<bool> startup_complete_{false};
+  std::atomic<bool> shutting_down_{false};
 
   /** Capability client to interact with capability server */
   std::shared_ptr<CapabilityClient> capability_client_;
@@ -2072,16 +2122,20 @@ private:
   std::vector<PendingGeneratedPlan> pending_generated_plans_;
   std::unordered_set<std::string> finalized_plan_feedback_;
   std::mutex user_feedback_file_mutex_;
-  std::filesystem::path core_db_path_{ "core_graphrag.sqlite3" };
-  int planning_refinement_max_attempts_{ 0 };
-  bool planning_refinement_retry_on_penalty_findings_{ true };
-  bool planning_refinement_retry_on_warning_findings_{ false };
+  std::filesystem::path core_db_path_;
+  std::shared_ptr<const fabric::server::experience_graph::Snapshot> experience_graph_snapshot_;
+  std::optional<std::filesystem::path> experience_audit_root_;
+  std::optional<std::filesystem::path> experience_generated_plans_root_;
+  int planning_refinement_max_attempts_{0};
+  bool planning_refinement_retry_on_penalty_findings_{true};
+  bool planning_refinement_retry_on_warning_findings_{false};
   std::string user_feedback_root_dir_;
-  bool consume_feedback_{ false };
-  bool dispatch_terminal_success_only_{ false };
-  double battery_percentage_{ -1.0 };
-  double monitor_poll_frequency_hz_{ 2.0 };
-  int telemetry_retention_seconds_{ 300 };
+  std::string gui_profile_defaults_path_;
+  bool consume_feedback_{false};
+  bool dispatch_terminal_success_only_{false};
+  double battery_percentage_{-1.0};
+  double monitor_poll_frequency_hz_{2.0};
+  int telemetry_retention_seconds_{300};
   fabric::server::telemetry::Aggregator telemetry_aggregator_;
 
   /** Fabric-owned runtime telemetry publication and internal feedback queue. */

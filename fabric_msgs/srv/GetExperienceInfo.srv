@@ -1,0 +1,7 @@
+---
+uint32 api_version
+string instance_id
+string node_name
+bool fabric_ready
+bool experience_enabled
+bool experience_ready

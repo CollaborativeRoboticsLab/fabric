@@ -34,12 +34,15 @@ protected:
     executor_.remove_node(node_);
   }
 
-  void serve(const capabilities2_msgs::srv::GetRunnableSpecs::Response & response,
+  void serve(
+    const capabilities2_msgs::srv::GetRunnableSpecs::Response & response,
     const capabilities2_msgs::srv::GetRunnableSpecs::Response & validation_response = {})
   {
     service_ = node_->create_service<capabilities2_msgs::srv::GetRunnableSpecs>(
       "/capabilities/get_runnable_specs",
-      [response, validation_response](const capabilities2_msgs::srv::GetRunnableSpecs::Request::SharedPtr request,
+      [response,
+      validation_response](const capabilities2_msgs::srv::GetRunnableSpecs::Request::SharedPtr
+      request,
       capabilities2_msgs::srv::GetRunnableSpecs::Response::SharedPtr result) {
         *result = request->include_generic ? validation_response : response;
       });
@@ -57,7 +60,8 @@ TEST_F(CapabilityMetadataTest, RequestsGenericProvidersOnlyForPlanValidation)
 {
   capabilities2_msgs::srv::GetRunnableSpecs::Response discovery;
   capabilities2_msgs::msg::RunnableSpec specialized;
-  specialized.spec = "interface: {name: demo/Specialized}\nprovider: {name: demo/SpecializedProvider}";
+  specialized.spec =
+    "interface: {name: demo/Specialized}\nprovider: {name: demo/SpecializedProvider}";
   discovery.index_of_specs.push_back("demo/Specialized|demo/SpecializedProvider");
   discovery.runnable_specs.push_back(specialized);
   auto validation = discovery;
@@ -145,7 +149,8 @@ TEST_F(CapabilityMetadataTest, TimesOutWhenRunnableSpecsServiceDoesNotRespond)
   rclcpp::NodeOptions options;
   options.parameter_overrides({
     rclcpp::Parameter("capability_client.service_wait_timeout_sec", 1),
-    rclcpp::Parameter("capability_client.services.get_runnable_specs", "/fabric_test/unavailable_runnable_specs"),
+    rclcpp::Parameter("capability_client.services.get_runnable_specs",
+      "/fabric_test/unavailable_runnable_specs"),
   });
   auto timeout_node = std::make_shared<rclcpp::Node>("capability_metadata_timeout_test", options);
   fabric::CapabilityClient timeout_client;

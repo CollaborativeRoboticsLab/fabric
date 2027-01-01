@@ -4,6 +4,7 @@ from launch.actions import IncludeLaunchDescription
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
 from launch_ros.actions import Node
+from launch_ros.parameter_descriptions import ParameterValue
 from launch.substitutions import LaunchConfiguration
 from launch.substitutions import PathJoinSubstitution
 from launch_ros.substitutions import FindPackageShare
@@ -42,6 +43,12 @@ def generate_launch_description():
             'fabric.yaml',
         ]),
         description='Path to fabric.yaml'
+    )
+
+    declare_gui_profile_defaults_path = DeclareLaunchArgument(
+        'gui_profile_defaults_path',
+        default_value='',
+        description='Optional output file for GUI profile defaults after Experience initialization'
     )
 
     declare_capabilities_config = DeclareLaunchArgument(
@@ -95,7 +102,9 @@ def generate_launch_description():
             name='fabric_server',
             output='screen',
             parameters=[fabric_config,
-                        {"plan_file_path": plan_file_path}]
+                        {"plan_file_path": plan_file_path,
+                         "experience.gui_profile_defaults_path": ParameterValue(
+                             LaunchConfiguration('gui_profile_defaults_path'), value_type=str)}]
         )
 
     prompt_tools = Node(
@@ -113,6 +122,7 @@ def generate_launch_description():
         declare_plan_file_name,
         declare_plan_file_path,
         declare_fabric_config,
+        declare_gui_profile_defaults_path,
         declare_capabilities_config,
         declare_start_prompt_tools,
         declare_start_launch_proxy,

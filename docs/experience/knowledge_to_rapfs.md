@@ -100,7 +100,7 @@ features, plan-level score components, feasibility result, active estimator,
 normalizer and weight versions, plus missing-evidence and unfamiliarity flags.
 That record is what makes later debugging and calibration possible.
 
-The current implementation persists both per-node and per-edge candidate attribution, plus a dedicated `plan_node_score_explanation` artifact for selected nodes. That artifact stores requested and selected capability/context identity, selected key, estimator window, fallback level, explanation text, estimator outputs, and a fixed RAPFS-aligned feature vector. The selected plan explanation can be retrieved through the `experience/plan/score_explanation` service.
+The current implementation persists both per-node and per-edge candidate attribution, plus a dedicated `plan_node_score_explanation` artifact for selected nodes. That artifact stores requested and selected capability/context identity, selected key, estimator window, fallback level, explanation text, estimator outputs, and a fixed RAPFS-aligned feature vector. The selected plan explanation can be retrieved through the `/fabric/experience/score_explanation` service.
 
 ## Current Status
 

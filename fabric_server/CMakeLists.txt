@@ -24,6 +24,8 @@ find_package(std_srvs REQUIRED)
 find_package(tinyxml2_vendor REQUIRED)
 find_package(TinyXML2 REQUIRED)
 find_package(yaml-cpp REQUIRED)
+find_package(SQLite3 REQUIRED)
+find_package(nlohmann_json REQUIRED)
 
 pkg_check_modules(UUID REQUIRED uuid)
 
@@ -53,12 +55,17 @@ set(FABRIC_SERVER_DEPENDENCIES
 
 set(FABRIC_SERVER_LINK_LIBRARIES
   yaml-cpp
+  SQLite::SQLite3
+  nlohmann_json::nlohmann_json
   ${UUID_LIBRARIES}
 )
 
 add_executable(${PROJECT_NAME}
   src/server_node.cpp
 )
+
+add_executable(experience_export_worker src/experience_export_worker.cpp)
+target_link_libraries(experience_export_worker SQLite::SQLite3)
 
 ament_target_dependencies(${PROJECT_NAME}
   ${FABRIC_SERVER_DEPENDENCIES}
@@ -87,6 +94,7 @@ rclcpp_components_register_node(${PROJECT_NAME}_comp
 
 install(TARGETS
   ${PROJECT_NAME}
+  experience_export_worker
   ${PROJECT_NAME}_comp
   ARCHIVE DESTINATION lib
   LIBRARY DESTINATION lib
@@ -110,6 +118,7 @@ install(DIRECTORY plans
 )
 
 install(PROGRAMS
+  scripts/export_experience.py
   scripts/export_core_graph_debug.py
   scripts/export_prompt_decision_support.py
   scripts/export_reasoning_outcomes.py
@@ -131,6 +140,35 @@ if(BUILD_TESTING)
   find_package(ament_cmake_pytest REQUIRED)
   find_package(ament_lint_auto REQUIRED)
   find_package(fabric_parser_xml REQUIRED)
+
+  ament_add_pytest_test(test_export_experience test/test_export_experience.py)
+
+  ament_add_gtest(test_experience_export_snapshot test/test_experience_export_snapshot.cpp)
+  if(TARGET test_experience_export_snapshot)
+    ament_target_dependencies(test_experience_export_snapshot fabric_msgs)
+    target_link_libraries(test_experience_export_snapshot SQLite::SQLite3 ${UUID_LIBRARIES})
+    add_dependencies(test_experience_export_snapshot experience_export_worker)
+    target_compile_definitions(test_experience_export_snapshot PRIVATE
+      EXPORT_WORKER_PATH="$<TARGET_FILE:experience_export_worker>")
+  endif()
+
+  ament_add_gtest(test_experience_graph_snapshot test/test_experience_graph_snapshot.cpp)
+  if(TARGET test_experience_graph_snapshot)
+    ament_target_dependencies(test_experience_graph_snapshot fabric_msgs)
+    target_link_libraries(test_experience_graph_snapshot SQLite::SQLite3)
+  endif()
+
+  ament_add_gtest(test_experience_history_snapshot test/test_experience_history_snapshot.cpp)
+  if(TARGET test_experience_history_snapshot)
+    ament_target_dependencies(test_experience_history_snapshot fabric_msgs)
+    target_link_libraries(test_experience_history_snapshot SQLite::SQLite3 nlohmann_json::nlohmann_json ${UUID_LIBRARIES})
+  endif()
+
+  ament_add_gtest(test_experience_artifacts test/test_experience_artifacts.cpp)
+  if(TARGET test_experience_artifacts)
+    ament_target_dependencies(test_experience_artifacts fabric_msgs)
+    target_link_libraries(test_experience_artifacts nlohmann_json::nlohmann_json ${UUID_LIBRARIES})
+  endif()
 
   add_library(fabric_server_test_parser SHARED test/gated_parser.cpp)
   ament_target_dependencies(fabric_server_test_parser fabric_base fabric_parser_xml pluginlib rclcpp TinyXML2)

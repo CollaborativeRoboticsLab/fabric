@@ -21,16 +21,16 @@ The exported plugin class is:
 
 It implements the shared scorer contract from:
 
-- [experience_base](../experience_base)
+- [fabric_base](../fabric_base)
 
 The server loads it through pluginlib using the `ScorerBase` interface.
 
 Primary integration points:
 
-- [experience_server](../experience_server)
-- [experience_base](../experience_base)
-- [experience_estimator](../experience_estimator)
-- [experience_core_grag](../experience_core_grag)
+- [fabric_server](../fabric_server)
+- [fabric_base](../fabric_base)
+- [fabric_experience_estimator](../fabric_experience_estimator)
+- [fabric_experience_core_grag](../fabric_experience_core_grag)
 
 ## What The Plugin Consumes
 
@@ -75,9 +75,9 @@ $$
 
 Related docs:
 
-- [Risk-Aware Plan Feasibility Score](../docs/risk_aware_plan_score.md)
-- [Knowledge To RAPFS](../docs/knowledge_to_rapfs.md)
-- [Plan Ranking And Selection](../docs/plan_ranking_selections.md)
+- [Risk-Aware Plan Feasibility Score](../docs/experience/risk_aware_plan_score.md)
+- [Knowledge To RAPFS](../docs/experience/knowledge_to_rapfs.md)
+- [Plan Ranking And Selection](../docs/experience/plan_ranking_selections.md)
 
 ## Supported Control Shapes
 
@@ -112,8 +112,8 @@ The current default statistical term comes from the uncertainty estimator plugin
 
 Related docs:
 
-- [Risk-Aware Plan Feasibility Score](../docs/risk_aware_plan_score.md)
-- [Data To Equation Bridge](../docs/data_to_equation_bridge.md)
+- [Risk-Aware Plan Feasibility Score](../docs/experience/risk_aware_plan_score.md)
+- [Data To Equation Bridge](../docs/experience/data_to_equation_bridge.md)
 
 ## Configuration
 
@@ -131,12 +131,12 @@ Important groups:
 
 Parameter docs:
 
-- [Parameter Explanation](../docs/parameter_explanation.md)
-- [Parameter Tunning](../docs/parameter_tunning.md)
+- [Parameter Explanation](../docs/experience/parameter_explanation.md)
+- [Parameter Tunning](../docs/experience/parameter_tunning.md)
 
 The default plugin selection is configured in:
 
-- [experience_server/config/experience_server.yaml](../experience_server/config/experience_server.yaml)
+- [fabric_server/config/fabric.yaml](../fabric_server/config/fabric.yaml)
 
 ## Outputs
 
@@ -163,9 +163,9 @@ This package is a pluginlib-loaded shared library and is intended to be built wi
 
 Relevant packages:
 
-- [experience_server](../experience_server)
-- [experience_base](../experience_base)
-- [experience_estimator](../experience_estimator)
+- [fabric_server](../fabric_server)
+- [fabric_base](../fabric_base)
+- [fabric_experience_estimator](../fabric_experience_estimator)
 
 Example focused build:
 
@@ -174,7 +174,7 @@ colcon --log-base /home/ubuntu/colcon_ws/log build \
 	--base-paths /home/ubuntu/colcon_ws/src \
 	--build-base /home/ubuntu/colcon_ws/build \
 	--install-base /home/ubuntu/colcon_ws/install \
-	--packages-select experience_scorer_rapfs experience_server \
+	--packages-select fabric_experience_scorer_rapfs fabric_server \
 	--event-handlers console_direct+
 ```
 
@@ -195,9 +195,9 @@ That separation keeps the scorer replaceable. If a future non-RAPFS scorer is ad
 
 Use these docs together:
 
-1. [Implementation Pipeline](../docs/implementation.md)
-2. [Knowledge To RAPFS](../docs/knowledge_to_rapfs.md)
-3. [Risk-Aware Plan Feasibility Score](../docs/risk_aware_plan_score.md)
-4. [Parameter Explanation](../docs/parameter_explanation.md)
-5. [Parameter Tunning](../docs/parameter_tunning.md)
-6. [Data To Knowledge](../docs/data_to_knowledge.md)
+1. [Implementation Pipeline](../docs/experience/implementation.md)
+2. [Knowledge To RAPFS](../docs/experience/knowledge_to_rapfs.md)
+3. [Risk-Aware Plan Feasibility Score](../docs/experience/risk_aware_plan_score.md)
+4. [Parameter Explanation](../docs/experience/parameter_explanation.md)
+5. [Parameter Tunning](../docs/experience/parameter_tunning.md)
+6. [Data To Knowledge](../docs/experience/data_to_knowledge.md)

@@ -214,7 +214,7 @@ When changing transforms or weights:
 Example:
 
 ```bash
-ros2 run experience_server record_scoring_epoch.py \
+ros2 run fabric_server record_scoring_epoch.py \
 	epoch_2026q3 calibrated_baseline calib_v2 calibrated_v2 baseline_v3 baseline_v3 \
 	--calibration-summary "runtime transform retuned from warehouse set" \
 	--selection-bias-summary "same task mix as epoch_2026q2"

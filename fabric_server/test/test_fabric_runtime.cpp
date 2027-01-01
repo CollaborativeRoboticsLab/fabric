@@ -66,7 +66,8 @@ TEST_F(FabricRuntimeTest, BondClientUsesConfiguredTopicAndHeartbeat)
     "/rosout", rclcpp::QoS(100).reliable().transient_local(),
     [&](rcl_interfaces::msg::Log::ConstSharedPtr message) {
       if (message->name == node->get_name() &&
-        message->msg.find("Bond with capabilities server broken") != std::string::npos) {
+      message->msg.find("Bond with capabilities server broken") != std::string::npos)
+      {
         disconnected = true;
       }
     });
@@ -111,7 +112,7 @@ TEST(PlanSnapshotStoreTest, ClearingCurrentPlanPublishesNoPlanSnapshot)
   fabric::plan::Plan active_plan;
   active_plan.plan_id = "plan-before-reset";
   active_plan.status = fabric::plan::Status::RUNNING;
-  active_plan.connections[0].source = { "demo/Move", "demo/Provider", {}, 1 };
+  active_plan.connections[0].source = {"demo/Move", "demo/Provider", {}, 1};
   store.publish(active_plan, true, builtin_interfaces::msg::Time());
 
   store.publish(fabric::plan::Plan(), false, builtin_interfaces::msg::Time());
@@ -139,17 +140,17 @@ TEST(PlanSnapshotResponseTest, PreservesEveryEventAndRepeatedInstances)
   snapshot.stamp.sec = 123;
   snapshot.stamp.nanosec = 456;
 
-  auto& first = snapshot.plan.connections[0];
-  first.source = { "demo/Move", "demo/Provider", {}, 1 };
-  first.on_start = { "demo/Start", "demo/Provider", {}, 2 };
-  first.on_stop = { "demo/Stop", "demo/Provider", {}, 3 };
-  first.on_success = { "demo/Success", "demo/Provider", {}, 4 };
-  first.on_failure = { "demo/Failure", "demo/Provider", {}, 5 };
+  auto & first = snapshot.plan.connections[0];
+  first.source = {"demo/Move", "demo/Provider", {}, 1};
+  first.on_start = {"demo/Start", "demo/Provider", {}, 2};
+  first.on_stop = {"demo/Stop", "demo/Provider", {}, 3};
+  first.on_success = {"demo/Success", "demo/Provider", {}, 4};
+  first.on_failure = {"demo/Failure", "demo/Provider", {}, 5};
   first.description = "first connection";
 
-  auto& repeated = snapshot.plan.connections[1];
-  repeated.source = { "demo/Move", "demo/Provider", {}, 6 };
-  repeated.on_success = { "demo/Next", "demo/Provider", {}, 7 };
+  auto & repeated = snapshot.plan.connections[1];
+  repeated.source = {"demo/Move", "demo/Provider", {}, 6};
+  repeated.on_success = {"demo/Next", "demo/Provider", {}, 7};
 
   fabric_msgs::srv::GetFabricPlanSnapshot::Response response;
   fabric::server::plan_snapshot::populateResponse(&snapshot, response);
@@ -194,7 +195,7 @@ TEST(PlanSnapshotResponseTest, KeepsPartialParseDataAndTerminalStatuses)
   EXPECT_EQ(response.status.code, fabric_msgs::msg::FabricStatus::PARSING);
 
   snapshot.plan.status = fabric::plan::Status::PARSE_FAILED;
-  snapshot.plan.connections[3].source = { "demo/Partial", "demo/Provider", {}, 9 };
+  snapshot.plan.connections[3].source = {"demo/Partial", "demo/Provider", {}, 9};
 
   fabric::server::plan_snapshot::populateResponse(&snapshot, response);
   ASSERT_TRUE(response.has_plan);
@@ -219,34 +220,32 @@ TEST(PlanSnapshotResponseTest, KeepsPartialParseDataAndTerminalStatuses)
 TEST(PlanSnapshotStoreTest, ConcurrentReadsObserveConsistentImmutableCopies)
 {
   fabric::CurrentPlanSnapshotStore store;
-  std::atomic<bool> finished{ false };
-  std::atomic<bool> consistent{ true };
+  std::atomic<bool> finished{false};
+  std::atomic<bool> consistent{true};
   std::thread writer([&]() {
-    fabric::plan::Plan plan;
-    for (int version = 1; version <= 10000; ++version)
-    {
-      plan.plan_id = std::to_string(version);
-      plan.connections[0].source.instance_id = version;
-      plan.connections[0].on_success.instance_id = -version;
-      plan.connections[0].description = plan.plan_id;
-      builtin_interfaces::msg::Time stamp;
-      stamp.sec = version;
-      store.publish(plan, version % 2 == 0, stamp);
-    }
-    finished.store(true, std::memory_order_release);
-  });
+      fabric::plan::Plan plan;
+      for (int version = 1; version <= 10000; ++version) {
+        plan.plan_id = std::to_string(version);
+        plan.connections[0].source.instance_id = version;
+        plan.connections[0].on_success.instance_id = -version;
+        plan.connections[0].description = plan.plan_id;
+        builtin_interfaces::msg::Time stamp;
+        stamp.sec = version;
+        store.publish(plan, version % 2 == 0, stamp);
+      }
+      finished.store(true, std::memory_order_release);
+    });
 
-  while (!finished.load(std::memory_order_acquire))
-  {
+  while (!finished.load(std::memory_order_acquire)) {
     const auto snapshot = store.load();
-    if (!snapshot)
-    {
+    if (!snapshot) {
       continue;
     }
     const int version = std::stoi(snapshot->plan.plan_id);
-    const auto& connection = snapshot->plan.connections.at(0);
+    const auto & connection = snapshot->plan.connections.at(0);
     if (connection.source.instance_id != version || connection.on_success.instance_id != -version ||
-        connection.description != snapshot->plan.plan_id || snapshot->stamp.sec != version || snapshot->connections_complete != (version % 2 == 0))
+      connection.description != snapshot->plan.plan_id || snapshot->stamp.sec != version ||
+      snapshot->connections_complete != (version % 2 == 0))
     {
       consistent.store(false, std::memory_order_relaxed);
       break;
@@ -266,13 +265,13 @@ TEST_F(FabricRuntimeTest, RejectsGenerationUntilReadyWithoutCallingCallbacks)
   fabric::FabricRuntime runtime(*node);
   bool called = false;
   fabric::GenerationCallbacks callbacks;
-  callbacks.progress = [&](const fabric::GenerationProgress&) { called = true; };
-  callbacks.complete = [&](const fabric::GenerationResult&) { called = true; };
-  EXPECT_FALSE(runtime.startGeneration({ "test task", "", false, false }, callbacks));
+  callbacks.progress = [&](const fabric::GenerationProgress &) {called = true;};
+  callbacks.complete = [&](const fabric::GenerationResult &) {called = true;};
+  EXPECT_FALSE(runtime.startGeneration({"test task", "", false, false}, callbacks));
   EXPECT_FALSE(called);
   runtime.shutdownRuntime();
   runtime.shutdownRuntime();
-  EXPECT_FALSE(runtime.startGeneration({ "test task", "", false, false }, callbacks));
+  EXPECT_FALSE(runtime.startGeneration({"test task", "", false, false}, callbacks));
   EXPECT_FALSE(runtime.ready());
 }
 
@@ -302,5 +301,102 @@ TEST_F(FabricRuntimeTest, RecognizesKnowledgeCoreForRebuild)
   EXPECT_TRUE(experience_runtime::isKnowledgeCoreGraphRagPlugin("fabric::KnowledgeCoreGraphRag"));
   EXPECT_FALSE(experience_runtime::isKnowledgeCoreGraphRagPlugin("fabric::CoreGraphRag"));
   EXPECT_FALSE(experience_runtime::isKnowledgeCoreGraphRagPlugin("fabric::GraphKnowledgeCore"));
-  EXPECT_EQ(experience_runtime::pluginParameterNamespace("fabric::KnowledgeCoreGraphRag"), "experience.KnowledgeCoreGraphRag");
+  EXPECT_EQ(experience_runtime::pluginParameterNamespace("fabric::KnowledgeCoreGraphRag"),
+    "experience.KnowledgeCoreGraphRag");
+}
+
+TEST_F(FabricRuntimeTest, GuiDefaultsUseConfiguredPlannerAuditPathOnlyWhenPersisted)
+{
+  namespace experience_runtime = fabric::server::experience_runtime;
+  auto node = std::make_shared<rclcpp::Node>("gui_defaults_audit_test");
+  node->declare_parameter<bool>("experience.PlanningPlugin.persist_prompt_audit", true);
+  node->declare_parameter<std::string>("experience.PlanningPlugin.prompt_audit_dir",
+    "audit folder");
+  const auto audit = experience_runtime::plannerPromptAuditPath(*node, "fabric::PlanningPlugin");
+  ASSERT_TRUE(audit);
+  EXPECT_EQ(*audit, std::filesystem::path("audit folder"));
+  EXPECT_FALSE(experience_runtime::plannerPromptAuditPath(*node, "custom::Planner"));
+  node->set_parameter(rclcpp::Parameter("experience.PlanningPlugin.persist_prompt_audit", false));
+  EXPECT_FALSE(experience_runtime::plannerPromptAuditPath(*node, "fabric::PlanningPlugin"));
+  node->set_parameter(rclcpp::Parameter("experience.PlanningPlugin.persist_prompt_audit", true));
+  node->set_parameter(rclcpp::Parameter("experience.PlanningPlugin.prompt_audit_dir", ""));
+  EXPECT_FALSE(experience_runtime::plannerPromptAuditPath(*node, "fabric::PlanningPlugin"));
+}
+
+TEST(GuiProfileDefaultsTest, WritesKnownAbsolutePathsAndOmitsUnknownPluginPaths)
+{
+  namespace experience_runtime = fabric::server::experience_runtime;
+  const auto pattern = (std::filesystem::temp_directory_path() /
+    "fabric-gui-defaults-XXXXXX").string();
+  std::vector<char> directory(pattern.begin(), pattern.end());
+  directory.push_back('\0');
+  ASSERT_NE(::mkdtemp(directory.data()), nullptr);
+  const std::filesystem::path root(directory.data());
+  const auto path = root / "gui defaults.yaml";
+  const auto database = root / "database with spaces.sqlite3";
+  const auto audits = root / "audit\"folder";
+  const auto generated = root / "generated";
+  const auto document = experience_runtime::guiProfileDefaults(
+    "fabric::KnowledgeCoreGraphRag", database, "fabric::PlanningPlugin", audits, generated);
+  {
+    std::ofstream database_file(database);
+    database_file << "database contents";
+  }
+  EXPECT_THROW(experience_runtime::writeGuiProfileDefaults(database, document),
+    std::invalid_argument);
+  EXPECT_THROW(experience_runtime::writeGuiProfileDefaults(database.string() + "-wal", document),
+    std::invalid_argument);
+  EXPECT_THROW(experience_runtime::writeGuiProfileDefaults(database.string() + "-shm", document),
+    std::invalid_argument);
+  EXPECT_THROW(experience_runtime::writeGuiProfileDefaults(database.string() + "-journal",
+    document), std::invalid_argument);
+  std::ifstream database_file(database);
+  std::string database_contents((std::istreambuf_iterator<char>(database_file)),
+    std::istreambuf_iterator<char>());
+  EXPECT_EQ(database_contents, "database contents");
+  experience_runtime::writeGuiProfileDefaults(path, document);
+  std::ifstream input(path);
+  const auto result = nlohmann::json::parse(input);
+  EXPECT_EQ(result.at("database"), database.string());
+  EXPECT_EQ(result.at("prompt_audit"), audits.string());
+  EXPECT_EQ(result.at("generated_plans"), generated.string());
+
+  const auto custom = experience_runtime::guiProfileDefaults(
+    "custom::Core", database, "custom::Planner", audits, generated);
+  experience_runtime::writeGuiProfileDefaults(path, custom);
+  std::ifstream updated(path);
+  const auto replacement = nlohmann::json::parse(updated);
+  EXPECT_FALSE(replacement.contains("database"));
+  EXPECT_FALSE(replacement.contains("prompt_audit"));
+  EXPECT_EQ(replacement.at("generated_plans"), generated.string());
+  const auto disabled_audit = experience_runtime::guiProfileDefaults(
+    "fabric::KnowledgeCoreGraphRag", database, "fabric::PlanningPlugin", std::nullopt, generated);
+  EXPECT_FALSE(disabled_audit.contains("prompt_audit"));
+  EXPECT_THROW(experience_runtime::writeGuiProfileDefaults(root / "missing" / "file", document),
+    std::exception);
+  EXPECT_THROW(experience_runtime::writeGuiProfileDefaults(root, document), std::exception);
+  EXPECT_TRUE(std::filesystem::is_directory(root));
+
+  const char * previous_config = std::getenv("XDG_CONFIG_HOME");
+  const bool had_config = previous_config != nullptr;
+  const std::string original_config = previous_config ? previous_config : "";
+  ::setenv("XDG_CONFIG_HOME", root.c_str(), 1);
+  std::filesystem::create_directories(root / "fabric_gui");
+  const auto saved_profile = root / "fabric_gui" / "profile.yaml";
+  {
+    std::ofstream saved(saved_profile);
+    saved << "database: /user/database\n";
+  }
+  EXPECT_THROW(experience_runtime::writeGuiProfileDefaults(saved_profile, document),
+    std::invalid_argument);
+  std::ifstream saved(saved_profile);
+  std::string saved_contents((std::istreambuf_iterator<char>(saved)),
+    std::istreambuf_iterator<char>());
+  EXPECT_EQ(saved_contents, "database: /user/database\n");
+  if (had_config) {
+    ::setenv("XDG_CONFIG_HOME", original_config.c_str(), 1);
+  } else {
+    ::unsetenv("XDG_CONFIG_HOME");
+  }
+  std::filesystem::remove_all(root);
 }

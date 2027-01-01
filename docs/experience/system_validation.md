@@ -31,7 +31,7 @@ Concrete check:
 
 1. Generate one plan through the normal planning flow.
 2. Capture the resulting `planning_request_id`, `candidate_plan_id`, and `graph_hash`.
-3. Query one node explanation through `experience/plan/score_explanation` using `get_plan_score_explanation.py`.
+3. Query one node explanation through `/fabric/experience/score_explanation` using `get_plan_score_explanation.py`.
 4. Confirm that the semantic explanation fields are populated with real values, not only structurally present.
 
 Offline helper:
@@ -39,7 +39,7 @@ Offline helper:
 When you already have a persisted `core_graphrag.sqlite3`, you can verify one stored explanation row without bringing ROS services up:
 
 ```bash
-ros2 run experience_server verify_plan_score_explanation.py \
+ros2 run fabric_server verify_plan_score_explanation.py \
 	/path/to/core_graphrag.sqlite3 \
 	<planning_request_id> \
 	<candidate_plan_id> \
@@ -100,7 +100,7 @@ Objective: compare detailed versus community prompt size on real requests.
 
 Relevant implementation path:
 
-- `experience_server.yaml`
+- `fabric_server/config/fabric.yaml`
 - `planning_plugin.hpp`
 
 Configuration inputs:
@@ -137,7 +137,7 @@ This tuning pass should be based on observed results, not on static inspection a
 Use the offline workflow runner when you want the retrieval, prompt, and outcome checks to run against saved artifacts without robot connections:
 
 ```bash
-ros2 run experience_inspector run_offline_functional_workflow.py \
+ros2 run fabric_gui run_offline_functional_workflow.py \
 	--db-path /path/to/core_graphrag.sqlite3 \
 	--audit-root /path/to/planner_prompt_audit \
 	--feedback-root /path/to/feedback_root \
@@ -147,7 +147,7 @@ ros2 run experience_inspector run_offline_functional_workflow.py \
 You can also attach one persisted explanation verification step for a specific selected plan or node:
 
 ```bash
-ros2 run experience_inspector run_offline_functional_workflow.py \
+ros2 run fabric_gui run_offline_functional_workflow.py \
 	--db-path /path/to/core_graphrag.sqlite3 \
 	--audit-root /path/to/planner_prompt_audit \
 	--feedback-root /path/to/feedback_root \
@@ -177,7 +177,7 @@ Outputs:
 This workflow remains offline and artifact-driven. Interface correctness should still be enforced by the focused automated tests in the package test targets, or by the focused check runner:
 
 ```bash
-ros2 run experience_inspector run_focused_checks.py --workspace-root /home/ubuntu/colcon_ws
+ros2 run fabric_gui run_focused_checks.py --workspace-root /home/ubuntu/colcon_ws
 ```
 
 ## Request-Level Decision Support
@@ -185,7 +185,7 @@ ros2 run experience_inspector run_focused_checks.py --workspace-root /home/ubunt
 Use the prompt decision support export when you want a request-by-request recommendation for whether detailed or community semantic context is looking more appropriate on saved planning requests:
 
 ```bash
-ros2 run experience_server export_prompt_decision_support.py \
+ros2 run fabric_server export_prompt_decision_support.py \
 	/path/to/planner_prompt_audit \
 	/path/to/feedback_root \
 	--db /path/to/core_graphrag.sqlite3 \

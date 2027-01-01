@@ -25,10 +25,49 @@ from rcl_interfaces.srv import GetParameters, ListParameters
 import yaml
 
 
-pytestmark = pytest.mark.skipif(
+requires_integration = pytest.mark.skipif(
     os.environ.get('FABRIC_RUN_INTEGRATION_TESTS') != '1',
     reason='Requires the complete installed Fabric runtime plugin set',
 )
+
+
+def successful_tokenization(request, response):
+    try:
+        if request.input.encode:
+            response.output.tokens = [ord(character) for character in request.input.text]
+        else:
+            text = ''.join(chr(token) for token in request.input.tokens)
+            text.encode('utf-8')
+            response.output.text = text
+    except ValueError as exc:
+        response.output.success = False
+        response.output.error = str(exc)
+    else:
+        response.output.success = True
+    return response
+
+
+@pytest.mark.parametrize('text', ['', 'hello world', 'caf\u00e9'])
+def test_local_tokenization_stub_round_trips(text):
+    request = Tokenize.Request()
+    request.input.encode = True
+    request.input.text = text
+    encoded = successful_tokenization(request, Tokenize.Response())
+    assert encoded.output.success
+    request.input.encode = False
+    request.input.tokens = encoded.output.tokens
+    decoded = successful_tokenization(request, Tokenize.Response())
+    assert decoded.output.success
+    assert decoded.output.text == text
+
+
+def test_local_tokenization_stub_rejects_invalid_tokens():
+    request = Tokenize.Request()
+    request.input.encode = False
+    request.input.tokens = [0x110000]
+    response = successful_tokenization(request, Tokenize.Response())
+    assert not response.output.success
+    assert response.output.error
 
 
 def flatten_parameters(parameters, prefix=''):
@@ -40,13 +79,16 @@ def flatten_parameters(parameters, prefix=''):
             yield Parameter(key, value=value).to_parameter_msg()
 
 
-@pytest.mark.parametrize('unload_first,use_default_plan,experience_enabled,gate_runnable_specs,gate_trigger,gate_recovery,gate_connecting,gate_parsing', [
-    (True, False, True, False, False, False, False, False), (True, False, True, True, False, False, False, False),
-    (True, False, True, True, False, True, False, False), (True, False, True, False, True, False, False, False),
-    (True, False, True, False, True, False, False, True), (True, False, True, False, False, False, True, False),
-    (False, False, True, False, False, False, False, False), (True, True, True, False, False, False, False, False),
-    (True, False, False, False, False, False, False, False),
-])
+@requires_integration
+@pytest.mark.parametrize(
+    'unload_first,use_default_plan,experience_enabled,gate_runnable_specs,gate_trigger,'
+    'gate_recovery,gate_connecting,gate_parsing', [
+        (True, False, True, False, False, False, False, False), (True, False, True, True, False, False, False, False),
+        (True, False, True, True, False, True, False, False), (True, False, True, False, True, False, False, False),
+        (True, False, True, False, True, False, False, True), (True, False, True, False, False, False, True, False),
+        (False, False, True, False, False, False, False, False), (True, True, True, False, False, False, False, False),
+        (True, False, False, False, False, False, False, False),
+    ])
 def test_component_initializes_and_cleans_up(
     tmp_path, unload_first, use_default_plan, experience_enabled, gate_runnable_specs, gate_trigger,
     gate_recovery, gate_connecting, gate_parsing,
@@ -67,10 +109,6 @@ def test_component_initializes_and_cleans_up(
         embedding.is_float = True
         embedding.float_embedding = [0.0] * 1536
         response.output.embeddings = [embedding]
-        return response
-
-    def successful_tokenization(_request, response):
-        response.output.success = True
         return response
 
     def assert_completion_graph(snapshot, plan_id, has_stop_edge=False):
@@ -102,7 +140,10 @@ def test_component_initializes_and_cleans_up(
         assert not second_connection.on_stop.interface
         assert not second_connection.on_success.interface
         assert not second_connection.on_failure.interface
-        endpoint = lambda node: (node.interface, node.provider, node.instance_id)
+
+        def endpoint(node):
+            return (node.interface, node.provider, node.instance_id)
+
         return (
             tuple(sorted(endpoint(instance) for instance in snapshot.instances)),
             tuple(sorted(

@@ -8,6 +8,7 @@ PACKAGE_ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PACKAGE_ROOT))
 
 SCRIPT_PATHS = [
+    PACKAGE_ROOT / 'scripts' / 'export_experience.py',
     PACKAGE_ROOT / 'scripts' / 'export_core_graph_debug.py',
     PACKAGE_ROOT / 'scripts' / 'export_prompt_decision_support.py',
     PACKAGE_ROOT / 'scripts' / 'export_reasoning_outcomes.py',
@@ -95,16 +96,45 @@ def test_standard_launch_proxy_defaults_and_opt_out():
         if isinstance(action, DeclareLaunchArgument)
         and action.name == 'start_launch_proxy'
     )
-    proxy = next(
+    capabilities = next(
         action for action in description.entities
         if isinstance(action, IncludeLaunchDescription)
     )
     context = LaunchContext()
     assert perform_substitutions(context, declaration.default_value) == 'true'
     declaration.execute(context)
+    assert capabilities.condition is None
+    forwarded = dict(capabilities.launch_arguments)['enable_launch_proxy']
+    child = capabilities.launch_description_source.get_launch_description(context)
+    proxy = next(action for action in child.entities if action.condition is not None)
+    context.launch_configurations['enable_launch_proxy'] = forwarded.perform(context)
     assert proxy.condition.evaluate(context)
-    proxy_description = proxy.launch_description_source.get_launch_description(context)
-    assert proxy_description.entities
     context.launch_configurations['start_launch_proxy'] = 'false'
+    context.launch_configurations['enable_launch_proxy'] = forwarded.perform(context)
     assert not proxy.condition.evaluate(context)
     assert LaunchConfiguration('start_launch_proxy').perform(context) == 'false'
+
+
+def test_fabric_launch_passes_optional_gui_defaults_without_starting_nodes(monkeypatch):
+    from launch import LaunchContext
+    from launch.actions import DeclareLaunchArgument
+
+    module = load_module(PACKAGE_ROOT / 'launch' / 'fabric.launch.py')
+    calls = []
+    monkeypatch.setattr(module, 'Node', lambda **kwargs: calls.append(kwargs))
+    description = module.generate_launch_description()
+    declaration = next(
+        action for action in description.entities
+        if isinstance(action, DeclareLaunchArgument) and action.name == 'gui_profile_defaults_path'
+    )
+    context = LaunchContext()
+    declaration.execute(context)
+    fabric = next(call for call in calls if call['name'] == 'fabric_server')
+    defaults = fabric['parameters'][-1]['experience.gui_profile_defaults_path']
+    assert defaults.evaluate(context) == ''
+    context.launch_configurations['gui_profile_defaults_path'] = '/tmp/defaults with spaces.yaml'
+    calls.clear()
+    module.generate_launch_description()
+    fabric = next(call for call in calls if call['name'] == 'fabric_server')
+    defaults = fabric['parameters'][-1]['experience.gui_profile_defaults_path']
+    assert defaults.evaluate(context) == '/tmp/defaults with spaces.yaml'

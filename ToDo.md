@@ -2,9 +2,29 @@
 
 Goal: consolidate Experience and monitoring into Fabric, then retire Supervisor only after telemetry and feedback parity is proven.
 
+## Experience Storage And Inspection
+
+- [x] Default the configurable Experience database to `$ROS_HOME/fabric_experience.sqlite`, or `$HOME/.ros/fabric_experience.sqlite` when `ROS_HOME` is unset; keep runtime and core plugin paths consistent.
+- [x] Add a configurable Experience identity and readiness service and verify it against isolated Fabric.
+- [x] Export the database after stopping Fabric and verify that the GUI can inspect the resulting SQLite backup read-only.
+- [x] Expose bounded startup graph snapshots and prompt-audit and generated-plan reads through configurable Fabric services; isolated idle tests cover paging, restart, and a locked database.
+- [x] Integrate the startup graph services into the GUI and verify them against isolated idle Fabric without GUI database access.
+- [x] Integrate prompt-audit and generated-plan reads into the GUI, bound to the selected Fabric instance; verify against isolated idle Fabric.
+- [x] Expose bounded, instance-bound Experience history snapshots and integrate them into the GUI; verify refresh and database-lock failure against isolated idle Fabric.
+- [x] Verify connected history and artifact reads, SQLite contention, and gated file I/O during a synthetic running plan with isolated capability stubs.
+- [ ] Verify inspection under actual slow storage and sustained concurrent load, including writer impact and recovery; the gated test does not establish a wall-clock guarantee.
+- [ ] Support refreshed graph snapshots when graph updates or recalculations are implemented; startup snapshots do not change during a Fabric instance's lifetime.
+- [x] Provide a bounded online export of the built-in Experience database, prompt audits, and generated plans using an isolated worker; verify a synthetic running plan with gated database and artifact I/O.
+- [x] Cover independent service-object export snapshots and client service-loss handling; this does not verify multiple deployed instances or cross-container recovery.
+- [ ] Verify online export on actual slow storage, under sustained load, across containers, and with production security policies and plugins.
+- [ ] Define and implement explicitly confirmed online-only updates, with validation, concurrency and uncertain-outcome handling; do not expose unrestricted table writes.
+- [ ] Document and verify deployment access controls. Capabilities2 connection ownership does not authenticate ROS service clients; its security documentation describes proposed ROS security measures.
+- [ ] Verify concurrency, service loss, multiple instance configuration, export integrity, permissions, and isolated end-to-end operation.
+
 ## Plan Lifecycle Design
 
 - [ ] Validate partial plan setup cleanup across failures. Explicit use, connect, and trigger results are checked, with focused client tests.
+- Local fake-service tests verify client claim release is idempotent after rejected connection and trigger requests; runtime orchestration, connection removal, and bond recovery remain unverified by those tests.
 - [ ] Track each plan's bond, acquired capabilities, connections, and completion state independently; evaluate an `active_plan` structure and map before enabling concurrent execution. The client now synchronizes concurrent claims and separate-bond cleanup; shared action and service runners still use common per-execution state and cannot safely execute overlapping plans.
 - [ ] Remove a completed plan's connections and ownership, and break only that plan's bond during completion; make cleanup idempotent and preserve bond-break recovery.
 - [x] Agree on handoff semantics: retaining shared resources requires the next plan to acquire them before the previous plan releases its bond; otherwise a gap and restart are possible. Sequential handoff implements this ordering.
@@ -80,7 +100,9 @@ Ownership rules: capabilities2 owns capability facts and event history. Fabric m
 ### Remaining
 
 - [ ] Audit collection/normalization boundaries so monitoring remains reusable independently of scoring and persistence.
+- Audit note: resource, battery, event, execution, rosout, and diagnostics monitors collect data independently; Fabric's monitor-ingestion worker passes their results to telemetry aggregation and Experience. Rosout and diagnostics summaries still depend on the shared analysis plugin. Their pending per-source buffers have no explicit bound while analysis is stalled; both stop methods join their worker, so arbitrary adapters that ignore shutdown can delay shutdown. Retention and overflow behavior need an agreed policy and load tests.
 - [ ] Validate deferred log analysis cannot stall plan execution under load or unavailable model services.
+- Log and diagnostics monitors now fall back when the analysis plugin throws and recover on subsequent success. Local tests do not establish bounded queues or behavior under a stalled plugin and sustained load.
 - [ ] Resolve any telemetry-field gaps found by core-update, feedback, stop-safety, and correlation parity tests.
 - [ ] Keep terminal-outcome and stop-safety policy changes deferred until parity validation passes.
 
@@ -107,17 +129,18 @@ Ownership rules: capabilities2 owns capability facts and event history. Fabric m
 - [x] Pass the isolated unified-launch smoke using existing standard config files and local model stubs.
 - [x] Verify fresh-core startup, status publication, bond formation, and clean native standalone shutdown.
 - [x] Fix the three Fabric uncrustify divergences and pass the full package test suite, including opt-in component integration.
-- [ ] Clear `fabric_experience_gui` flake8 failures before treating it as an integration gate.
+- [ ] Clear `fabric_gui` flake8 failures before treating it as an integration gate; the latest package check reported 2,060 findings before the focused snapshot-module cleanup.
 - [x] Validate initialized component unload and active-component container shutdown with standard configs and local model stubs.
 - [x] Fix runnable-metadata handling of missing/null/empty YAML definitions and runtime parameters, with descriptor/provider regression coverage.
 - [ ] Supply successful local model-stub responses for knowledge-core initialization, then rerun the completion-only plan through normal dispatch.
 - [ ] Investigate PromptBridge's repeated `Prompt family not found` errors and configure a working model backend before rerunning the model-backed launch; the 2026-10-22 OpenAI request was rejected for exhausted credits.
-- [ ] Remove or correct the stale `/opt/ros/humble/share` capability scan path for ROS Jazzy.
-- [ ] Report post-readiness knowledge-core initialization failures separately from capabilities2 readiness failures.
+- [x] Correct the stale `/opt/ros/humble/share` capability scan path for ROS Jazzy; the installed launch configuration uses `/opt/ros/jazzy/share`.
+- [x] Report post-readiness knowledge-core initialization failures separately from capabilities2 readiness failures; an isolated missing-plugin test verifies readiness and no capability operations.
 
 ### Runtime Gates
 
 - [ ] Validate parameter/order checks reject malformed plans through the integrated runtime; validator unit coverage already passes.
+- [x] Reject empty scalar capability options and unsupported option types without undefined behavior; focused capabilities2 event tests cover both cases.
 - [ ] Validate end-to-end plan generation, score explanation, and terminal feedback persistence.
 - [x] Align the inspector's live scoring endpoint with `/fabric/experience/score`.
 - [x] Replay capability lifecycle snapshots to verify separate battery intervals for instances, interval retention, and per-plan cleanup.
@@ -130,6 +153,14 @@ Ownership rules: capabilities2 owns capability facts and event history. Fabric m
 
 These are pending integration steps, not evidence that the completion-only plan
 has executed or that Supervisor can be retired:
+
+The component lifecycle fixture contains completion, gated demo, default-plan,
+and TurtleBot recovery paths. It starts a capabilities server and component
+container with inherited environment settings; it is not itself proof of network
+or endpoint isolation. Its local tokenizer stub now supports deterministic
+character-aligned encode/decode and is tested without starting the fixture.
+Review discovery, all inherited ROS paths and peers, registry/provider allowlists,
+startup plans, plugins, and endpoints before any execution test.
 
 1. Use an isolated ROS domain, HOME, working directory, and fresh databases.
 	Source the rebuilt workspace, use the existing harmless completion-only plan,

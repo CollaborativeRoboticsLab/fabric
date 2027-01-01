@@ -147,7 +147,7 @@ Use this score in retrieval as follows:
 - `experience_interface_capabilities/runnable_spec_parser.hpp`: parses runnable specs into Experience metadata
 - `experience_core_grag/core_graphrag.hpp`: parameter-mediated edge construction, scoring, weak/medium/strong classification, and retrieval filtering
 - `experience_validator/*`: candidate compatibility and dataflow validators
-- `experience_server/server.hpp`: validation orchestration, selected-plan persistence, and validation-driven planner refinement retry
+- `fabric_server/include/fabric_server/fabric_runtime.hpp`: validation orchestration, selected-plan persistence, and validation-driven planner refinement retry
 - retrieval and explanation surfaces: active consumers of parameter-edge strength and validation outcomes
 
 ## 6. Implementation Boundary

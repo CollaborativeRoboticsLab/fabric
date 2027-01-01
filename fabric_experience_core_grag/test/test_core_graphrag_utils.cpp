@@ -5,6 +5,7 @@
 #include <cstdlib>
 
 #include <fabric_base/core_base.hpp>
+#include <fabric_base/utils/experience_database_path.hpp>
 #include <fabric_experience_core_grag/graph/core_graphrag_utils.hpp>
 #include <pluginlib/class_loader.hpp>
 #include <rclcpp/rclcpp.hpp>
@@ -74,6 +75,7 @@ TEST(KnowledgeCoreGraphRag, InitializesInternalParametersUnderExperienceNamespac
     auto plugin = loader.createSharedInstance("fabric::KnowledgeCoreGraphRag");
     rclcpp::NodeOptions options;
     options.parameter_overrides({
+      rclcpp::Parameter("experience.database_path", "isolated.sqlite"),
         rclcpp::Parameter("experience.KnowledgeCoreGraphRag.embed.model_name", "test_embedding"),
         rclcpp::Parameter("experience.KnowledgeCoreGraphRag.embedding_dim", 12),
         rclcpp::Parameter("experience.KnowledgeCoreGraphRag.graph.num_clusters", 7)});
@@ -81,6 +83,11 @@ TEST(KnowledgeCoreGraphRag, InitializesInternalParametersUnderExperienceNamespac
     plugin->configureAnalysis(std::make_shared<StubLlmAnalysis>());
     ASSERT_NO_THROW(plugin->initialize(node));
 
+    EXPECT_TRUE(std::filesystem::is_regular_file("isolated.sqlite"));
+    EXPECT_EQ(std::filesystem::status("isolated.sqlite").permissions() &
+          (std::filesystem::perms::group_all | std::filesystem::perms::others_all), std::filesystem::perms::none);
+    EXPECT_FALSE(std::filesystem::exists("core_graphrag.sqlite3"));
+    EXPECT_FALSE(node->set_parameter(rclcpp::Parameter("experience.database_path", "other.sqlite")).successful);
     EXPECT_EQ(node->get_parameter("experience.KnowledgeCoreGraphRag.embed.model_name").as_string(), "test_embedding");
     EXPECT_EQ(node->get_parameter("experience.KnowledgeCoreGraphRag.embedding_dim").as_int(), 12);
     EXPECT_EQ(node->get_parameter("experience.KnowledgeCoreGraphRag.graph.num_clusters").as_int(), 7);
@@ -88,6 +95,27 @@ TEST(KnowledgeCoreGraphRag, InitializesInternalParametersUnderExperienceNamespac
     EXPECT_FALSE(node->has_parameter("graph_rag.num_clusters"));
   }
   rclcpp::shutdown();
+}
+
+TEST(ExperienceDatabasePath, ResolvesConfiguredAndRosHomePaths)
+{
+  using fabric::experience::resolveDatabasePath;
+  EXPECT_EQ(resolveDatabasePath("/custom/db.sqlite", "/ros", "/home/user"), "/custom/db.sqlite");
+  EXPECT_EQ(resolveDatabasePath("", "/ros", "/home/user"), "/ros/fabric_experience.sqlite");
+  EXPECT_EQ(resolveDatabasePath("", "", "/home/user"), "/home/user/.ros/fabric_experience.sqlite");
+  EXPECT_THROW(resolveDatabasePath("", "", ""), std::runtime_error);
+}
+
+TEST(ExperienceDatabasePath, LeavesExistingFilePermissionsUnchanged)
+{
+  TemporaryWorkingDirectory directory;
+  const auto path = std::filesystem::path("existing.sqlite");
+  fabric::experience::createDatabaseFileIfMissing(path);
+  std::filesystem::permissions(path, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write |
+                                      std::filesystem::perms::group_read);
+  const auto previous = std::filesystem::status(path).permissions();
+  fabric::experience::createDatabaseFileIfMissing(path);
+  EXPECT_EQ(std::filesystem::status(path).permissions(), previous);
 }
 
 TEST(CoreGraphRagUtils, TagsDeclaredDependencyEdges)

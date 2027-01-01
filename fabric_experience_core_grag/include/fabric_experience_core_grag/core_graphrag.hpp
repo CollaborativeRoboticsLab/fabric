@@ -9,6 +9,7 @@
 
 #include <rclcpp/rclcpp.hpp>
 #include <fabric_base/core_base.hpp>
+#include <fabric_base/utils/experience_database_path.hpp>
 #include <fabric_base/utils/exception.hpp>
 #include <fabric_base/utils/experience_structs.hpp>
 #include <fabric_base/utils/metadata_structs.hpp>
@@ -95,8 +96,18 @@ public:
     graph_rag_ = std::make_shared<experience::GraphRAG>(node_, plugin_name_);
     RCLCPP_INFO(node_->get_logger(), "Initialized GraphRAG for KnowledgeCoreGraphRag.");
 
-    inform_db_ = std::make_shared<experience::database::SQLiteDB>(node_, "core_graphrag.sqlite3");
-    inform_db_->open();
+    if (!node_->has_parameter("experience.database_path"))
+    {
+      node_->declare_parameter<std::string>("experience.database_path", "", experience::databasePathDescriptor());
+    }
+    const auto database_path = experience::databasePath(node_->get_parameter("experience.database_path").as_string());
+    std::filesystem::create_directories(database_path.parent_path());
+    experience::createDatabaseFileIfMissing(database_path);
+    inform_db_ = std::make_shared<experience::database::SQLiteDB>(node_, database_path.string());
+    if (!inform_db_->isOpen())
+    {
+      throw exception("Could not open Experience database: " + database_path.string());
+    }
     inform_db_->createNodeInformationTable();
     inform_db_->createEdgeInformationTable();
     inform_db_->createCommunityInformationTable();

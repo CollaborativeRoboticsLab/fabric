@@ -98,29 +98,18 @@ The plugin waits for these services during initialization:
 
 The current implementation sets `model_family` to `openai`, uses cache by default, forwards `flush`, and requests a non-streaming model response.
 
-## ExperienceGenerator
+## Integrated Experience Generation
 
-`fabric::ExperienceGenerator` is exported by `fabric_generator_experience`.
+Fabric exposes `/fabric/plan/generate` using `fabric_msgs/action/GeneratePlan`.
+The goal includes a task, UUID, flush option, and `auto_queue` flag. The result
+includes the generated plan, reasoning, and plan ID. Automatic queueing can
+dispatch a plan; acceptance alone does not establish execution or completion.
 
-It delegates plan generation to the Experience subsystem through a ROS2 action client.
-
-### Dependencies and Runtime Action
-
-The plugin waits for this action server during initialization:
-
-| Action | Type | Purpose |
-|--------|------|---------|
-| `experience/plan/generate` | `experience_msgs/action/GeneratePlan` | Generates a plan using the Experience stack |
-
-### Generation Behavior
-
-1. Send the Fabric task as `task_description` to the Experience action server.
-2. Experience gathers capability metadata and fallback evidence, then prompts PromptTools for a draft Fabric XML plan.
-3. Experience critiques the draft using the Fabric parser and its own evidence checks, then prompts PromptTools again for a refined Fabric XML plan.
-4. Experience returns the refined Fabric XML plan to Fabric.
-5. Fabric queues and executes that plan exactly as it would any other generated plan.
-
-The current Experience action interface does not consume the Fabric `uuid` or `flush` inputs, so this plugin ignores those arguments.
+`auto_queue: false` is not a side-effect-free preview contract. Depending on
+configuration, generation can call remote model services and write audits,
+generated artifacts, or Experience data. Cancellation and timeouts do not prove
+that remote work has stopped. Use only reviewed endpoints and disposable data
+for tests; the Inspector keeps generation disabled pending an agreed contract.
 
 ## Adding a New Generation Plugin
 

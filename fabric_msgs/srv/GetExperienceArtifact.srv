@@ -1,0 +1,17 @@
+uint8 PROMPT_AUDIT=1
+uint8 GENERATED_PLAN=2
+uint8 kind
+string<=64 expected_instance_id
+string<=255 artifact_id
+string<=64 snapshot_id
+uint32 offset
+uint32 max_bytes
+---
+bool success
+string message
+string instance_id
+string snapshot_id
+uint32 total_bytes
+uint32 next_offset
+bool has_more
+uint8[] data

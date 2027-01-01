@@ -1,0 +1,10 @@
+string id
+string source
+string target
+string relationship
+string edge_type
+string strength_class
+float64 structural_score
+bool has_projection
+string projected_source
+string projected_target

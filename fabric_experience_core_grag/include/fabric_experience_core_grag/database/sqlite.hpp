@@ -45,6 +45,11 @@ public:
 
     if (sqlite3_open(db_path_.c_str(), &db_) != SQLITE_OK)
     {
+      if (db_)
+      {
+        sqlite3_close_v2(db_);
+        db_ = nullptr;
+      }
       return false;
     }
 

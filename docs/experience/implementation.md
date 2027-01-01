@@ -34,11 +34,11 @@ At this boundary:
 
 - the request is normalized into an internal `fabric::planning::Request`,
 - a `planning_request_id` is created,
-- the current plugin stack is already loaded by `experience_server`.
+- the current plugin stack is already loaded by Fabric.
 
 Primary package:
 
-- [experience_server](../experience_server)
+- [fabric_server](../../fabric_server)
 
 Related docs:
 
@@ -233,7 +233,7 @@ Those metadata fields are critical because they later let Experience join runtim
 
 Primary packages:
 
-- [experience_server](../experience_server)
+- [fabric_server](../../fabric_server)
 - [experience_interface_fabric](../experience_interface_fabric)
 
 Related docs:
@@ -260,7 +260,7 @@ It provides:
 
 Primary packages:
 
-- [experience_server](../experience_server)
+- [fabric_server](../../fabric_server)
 - [experience_core_grag](../experience_core_grag)
 
 Related docs:
@@ -283,7 +283,7 @@ That means Experience improves the next planning decision without changing the p
 Primary packages:
 
 - [experience_core_grag](../experience_core_grag)
-- [experience_server](../experience_server)
+- [fabric_server](../../fabric_server)
 
 Related docs:
 
@@ -312,7 +312,7 @@ This is the practical observability layer for the pipeline. Without it, there is
 
 Primary packages:
 
-- [experience_server](../experience_server)
+- [fabric_server](../../fabric_server)
 - [experience_scorer_rapfs](../experience_scorer_rapfs)
 
 Related docs:
@@ -429,13 +429,13 @@ That record can then contain:
 The selected explanation can later be queried with:
 
 ```bash
-ros2 run experience_server get_plan_score_explanation.py pr_20260818_104512 cp_a17 3e7f2c91
+ros2 run fabric_server get_plan_score_explanation.py pr_20260818_104512 cp_a17 3e7f2c91
 ```
 
 And a node-level explanation can be inspected with:
 
 ```bash
-ros2 run experience_server get_plan_score_explanation.py pr_20260818_104512 cp_a17 3e7f2c91 --candidate-node-id runner_1
+ros2 run fabric_server get_plan_score_explanation.py pr_20260818_104512 cp_a17 3e7f2c91 --candidate-node-id runner_1
 ```
 
 The important implementation point is that the explanation record is not just a score dump. It is a joinable artifact that binds together:
@@ -454,7 +454,7 @@ The current implementation is intentionally split by responsibility.
 
 | Responsibility | Main package | Role in pipeline |
 |---|---|---|
-| Server orchestration | [experience_server](../experience_server) | ROS entrypoints, plugin loading, plan/explanation services, runtime ingestion |
+| Server orchestration | [fabric_server](../../fabric_server) | ROS entrypoints, plugin loading, plan/explanation services, runtime ingestion |
 | Shared contracts | [experience_base](../experience_base) | Base interfaces and internal planning/runtime structs |
 | Capability metadata | [experience_interface_capabilities](../experience_interface_capabilities) | Runnable capability discovery and normalization |
 | Runtime telemetry adapter | `fabric_server` + Experience runtime ingestion | Convert Fabric-owned runtime evidence into Experience runtime structures |
@@ -496,7 +496,7 @@ The cleanest path is to keep the existing plugin contracts for planning, validat
 
 Recommended shape:
 
-1. Add a mission-level coordinator inside `experience_server` or as a sibling node that calls the existing `experience/plan/generate` action repeatedly.
+1. Add a mission-level coordinator inside Fabric or as a sibling node that calls the existing `/fabric/plan/generate` action repeatedly.
 2. Extend the planning request model with optional mission metadata such as remaining budget, mission phase, prior completed segments, and resumability constraints.
 3. Let the planner continue to produce ordinary candidate plans, but allow it to optionally target a requested segment or subgoal instead of the full mission.
 4. Preserve validators and scorers exactly as they are so each segment is still checked and ranked using the existing RAPFS pipeline.

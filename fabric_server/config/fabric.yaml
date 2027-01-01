@@ -54,10 +54,24 @@
 
     experience:
       enabled: true
+      database_path: ""
       rebuild: false
       consume_feedback: true
       user_feedback_root_dir: ""
+      gui_profile_defaults_path: ""
       dispatch_terminal_success_only: false
+
+      services:
+        get_info: "/fabric/experience/get_info"
+        get_nodes: "/fabric/experience/get_nodes"
+        get_edges: "/fabric/experience/get_edges"
+        get_communities: "/fabric/experience/get_communities"
+        get_history: "/fabric/experience/get_history"
+        get_export: "/fabric/experience/get_export"
+        expose_export: false
+        expose_artifacts: true
+        list_artifacts: "/fabric/experience/list_artifacts"
+        get_artifact: "/fabric/experience/get_artifact"
 
       telemetry:
         retention_seconds: 300
