@@ -1,0 +1,13 @@
+uint8 RETRIEVAL_AUDIT=1
+uint8 PLANNER_SUMMARY=2
+uint8 report
+string<=64 expected_instance_id
+uint32 high_prompt_chars
+uint32 low_signal_items
+---
+bool success
+string<=1024 message
+string<=64 instance_id
+uint8[<=4194304] report_json
+---
+string<=64 stage

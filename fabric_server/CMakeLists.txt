@@ -118,6 +118,7 @@ install(DIRECTORY plans
 )
 
 install(PROGRAMS
+  scripts/experience_analysis_worker.py
   scripts/export_experience.py
   scripts/export_core_graph_debug.py
   scripts/export_prompt_decision_support.py
@@ -142,6 +143,13 @@ if(BUILD_TESTING)
   find_package(fabric_parser_xml REQUIRED)
 
   ament_add_pytest_test(test_export_experience test/test_export_experience.py)
+  ament_add_pytest_test(test_experience_analysis_worker test/test_experience_analysis_worker.py
+    ENV "FABRIC_TEST_EXPORT_WORKER=$<TARGET_FILE:experience_export_worker>")
+
+  ament_add_gtest(test_experience_analysis test/test_experience_analysis.cpp)
+  if(TARGET test_experience_analysis)
+    ament_target_dependencies(test_experience_analysis fabric_msgs)
+  endif()
 
   ament_add_gtest(test_experience_export_snapshot test/test_experience_export_snapshot.cpp)
   if(TARGET test_experience_export_snapshot)

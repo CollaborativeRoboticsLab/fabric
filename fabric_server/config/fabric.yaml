@@ -69,6 +69,8 @@
         get_history: "/fabric/experience/get_history"
         get_export: "/fabric/experience/get_export"
         expose_export: false
+        analyze: "/fabric/experience/analyze"
+        expose_analysis: true
         expose_artifacts: true
         list_artifacts: "/fabric/experience/list_artifacts"
         get_artifact: "/fabric/experience/get_artifact"

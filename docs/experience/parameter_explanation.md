@@ -86,6 +86,16 @@ exposure must also be enabled. These switches do not authenticate clients;
 configure deployment-level ROS security and access policies before enabling
 export.
 
+`experience.services.expose_analysis` defaults to `true`. It permits
+instance-bound retrieval-audit and planner-summary goals on the configurable
+`experience.services.analyze` action, using only Fabric-configured sources.
+Planner summaries require artifact exposure and persisted planner audits. One
+bounded worker runs at a time; it reads snapshots and does not submit plans or
+modify the database. Goals, results, and instance IDs are not authentication;
+configure ROS security and access policies before exposing the action. Set the
+parameter to `false` before startup to reject analysis goals. The GUI reference
+documents worker limits and cancellation uncertainties.
+
 | Parameter | Description | Current Default / Notes |
 | --- | --- | --- |
 | `KnowledgeCoreGraphRag.edge.parameter.min_score` | Minimum structural score retained for weak parameter-flow retrieval. | `0.35` |

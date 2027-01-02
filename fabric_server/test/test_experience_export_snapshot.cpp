@@ -32,26 +32,27 @@ protected:
 
   void TearDown() override
   {
-    if (database) {
+    if (database)
+    {
       sqlite3_close(database);
     }
     std::filesystem::remove(path);
     std::filesystem::remove(path.string() + "-wal");
     std::filesystem::remove(path.string() + "-shm");
+    std::filesystem::remove(path.string() + "-childpid");
     std::filesystem::remove_all(audits);
     std::filesystem::remove_all(plans);
   }
 
-  void execute(const std::string & sql)
+  void execute(const std::string& sql)
   {
-    ASSERT_EQ(sqlite3_exec(database, sql.c_str(), nullptr, nullptr, nullptr),
-        SQLITE_OK) << sqlite3_errmsg(database);
+    ASSERT_EQ(sqlite3_exec(database, sql.c_str(), nullptr, nullptr, nullptr), SQLITE_OK) << sqlite3_errmsg(database);
   }
 
   std::filesystem::path path;
   std::filesystem::path audits;
   std::filesystem::path plans;
-  sqlite3 * database = nullptr;
+  sqlite3* database = nullptr;
 };
 }  // namespace
 
@@ -60,30 +61,25 @@ TEST_F(ExportDatabase, CapturesCommittedWalDataAsIndependentSqliteDatabase)
   execute("PRAGMA journal_mode=WAL; INSERT INTO data VALUES ('wal');");
   const auto bytes = fabric::server::experience_export::captureDatabase(path);
   execute("INSERT INTO data VALUES ('after');");
-  sqlite3 * raw_copy = nullptr;
+  sqlite3* raw_copy = nullptr;
   ASSERT_EQ(sqlite3_open(":memory:", &raw_copy), SQLITE_OK);
-  std::unique_ptr<sqlite3, decltype(& sqlite3_close)> copy(raw_copy, sqlite3_close);
-  auto * data = static_cast<unsigned char *>(sqlite3_malloc64(bytes.size()));
+  std::unique_ptr<sqlite3, decltype(&sqlite3_close)> copy(raw_copy, sqlite3_close);
+  auto* data = static_cast<unsigned char*>(sqlite3_malloc64(bytes.size()));
   ASSERT_NE(data, nullptr);
   std::memcpy(data, bytes.data(), bytes.size());
-  ASSERT_EQ(sqlite3_deserialize(copy.get(), "main", data, bytes.size(), bytes.size(),
-    SQLITE_DESERIALIZE_FREEONCLOSE), SQLITE_OK);
-  sqlite3_stmt * raw_statement = nullptr;
-  ASSERT_EQ(sqlite3_prepare_v2(copy.get(), "SELECT group_concat(value, ',') FROM data", -1,
-    &raw_statement, nullptr), SQLITE_OK);
-  std::unique_ptr<sqlite3_stmt, decltype(& sqlite3_finalize)> statement(raw_statement,
-    sqlite3_finalize);
+  ASSERT_EQ(sqlite3_deserialize(copy.get(), "main", data, bytes.size(), bytes.size(), SQLITE_DESERIALIZE_FREEONCLOSE), SQLITE_OK);
+  sqlite3_stmt* raw_statement = nullptr;
+  ASSERT_EQ(sqlite3_prepare_v2(copy.get(), "SELECT group_concat(value, ',') FROM data", -1, &raw_statement, nullptr), SQLITE_OK);
+  std::unique_ptr<sqlite3_stmt, decltype(&sqlite3_finalize)> statement(raw_statement, sqlite3_finalize);
   ASSERT_EQ(sqlite3_step(statement.get()), SQLITE_ROW);
-  EXPECT_STREQ(reinterpret_cast<const char *>(sqlite3_column_text(statement.get(), 0)),
-    "before,wal");
+  EXPECT_STREQ(reinterpret_cast<const char*>(sqlite3_column_text(statement.get(), 0)), "before,wal");
 }
 
 TEST_F(ExportDatabase, RejectsOversizedAndLockedDatabases)
 {
   EXPECT_THROW(fabric::server::experience_export::captureDatabase(path, 256), std::runtime_error);
   execute("BEGIN EXCLUSIVE");
-  EXPECT_THROW(fabric::server::experience_export::captureDatabase(path, 16 * 1024 * 1024,
-    std::chrono::milliseconds(100)), std::runtime_error);
+  EXPECT_THROW(fabric::server::experience_export::captureDatabase(path, 16 * 1024 * 1024, std::chrono::milliseconds(100)), std::runtime_error);
   execute("ROLLBACK");
 }
 
@@ -91,7 +87,8 @@ TEST_F(ExportDatabase, WorkerProducesBoundedSnapshotWithoutBlockingPolling)
 {
   fabric::server::experience_export::Job job(EXPORT_WORKER_PATH, path);
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-  while (!job.finished() && std::chrono::steady_clock::now() < deadline) {
+  while (!job.finished() && std::chrono::steady_clock::now() < deadline)
+  {
     job.update();
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
   }
@@ -101,11 +98,20 @@ TEST_F(ExportDatabase, WorkerProducesBoundedSnapshotWithoutBlockingPolling)
   EXPECT_EQ(std::string(job.bytes().begin(), job.bytes().begin() + 15), "SQLite format 3");
 }
 
+TEST_F(ExportDatabase, BundleMayOmitArtifactsForAnalysis)
+{
+  const auto bundle = fabric::server::experience_export::captureBundle(path, {}, {});
+  ASSERT_GE(bundle.size(), 12u);
+  EXPECT_EQ(std::string(bundle.begin(), bundle.begin() + 4), "FEX1");
+  EXPECT_EQ(std::vector<std::uint8_t>(bundle.end() - 4, bundle.end()), (std::vector<std::uint8_t>{ 0, 0, 0, 0 }));
+}
+
 TEST_F(ExportDatabase, WorkerReportsFailureWithoutPartialSnapshot)
 {
   fabric::server::experience_export::Job job(EXPORT_WORKER_PATH, path.string() + "-missing");
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-  while (!job.finished() && std::chrono::steady_clock::now() < deadline) {
+  while (!job.finished() && std::chrono::steady_clock::now() < deadline)
+  {
     job.update();
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
   }
@@ -118,7 +124,8 @@ TEST_F(ExportDatabase, WorkerFailureWithoutMessageIsNotASuccessfulSnapshot)
 {
   fabric::server::experience_export::Job job("/usr/bin/printf", "0");
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-  while (!job.finished() && std::chrono::steady_clock::now() < deadline) {
+  while (!job.finished() && std::chrono::steady_clock::now() < deadline)
+  {
     job.update();
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
   }
@@ -133,7 +140,8 @@ TEST_F(ExportDatabase, WorkerCancellationIsPolledWithoutBlocking)
   fabric::server::experience_export::Job job(EXPORT_WORKER_PATH, path);
   job.cancel();
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-  while (!job.finished() && std::chrono::steady_clock::now() < deadline) {
+  while (!job.finished() && std::chrono::steady_clock::now() < deadline)
+  {
     job.update();
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
   }
@@ -141,6 +149,47 @@ TEST_F(ExportDatabase, WorkerCancellationIsPolledWithoutBlocking)
   EXPECT_EQ(job.error(), "Experience export canceled");
   EXPECT_TRUE(job.bytes().empty());
   execute("ROLLBACK");
+}
+
+TEST_F(ExportDatabase, IsolatedJobCancellationStopsItsChildProcess)
+{
+  const auto child_file = path.string() + "-childpid";
+  const std::string script = "import subprocess,sys,time; child=subprocess.Popen(['/bin/sleep','30']); "
+                             "open(sys.argv[1],'w').write(str(child.pid)); time.sleep(30)";
+  fabric::server::experience_export::Job job("/usr/bin/python3", std::vector<std::string>{ "-c", script, child_file }, true, 4096);
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+  pid_t child = -1;
+  while (child <= 0 && std::chrono::steady_clock::now() < deadline)
+  {
+    std::ifstream input(child_file);
+    input >> child;
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  ASSERT_GT(child, 0);
+  job.cancel();
+  while (!job.finished() && std::chrono::steady_clock::now() < deadline)
+  {
+    job.update();
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  ASSERT_TRUE(job.finished());
+  EXPECT_FALSE(job.error().empty());
+  bool stopped = false;
+  while (!stopped && std::chrono::steady_clock::now() < deadline)
+  {
+    std::ifstream status("/proc/" + std::to_string(child) + "/stat");
+    std::string pid, command;
+    char state = '\0';
+    if (!(status >> pid >> command >> state) || state == 'Z')
+    {
+      stopped = true;
+    }
+    else
+    {
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+  }
+  EXPECT_TRUE(stopped);
 }
 
 TEST_F(ExportDatabase, ServiceRejectsWrongInstanceAndPagesOneBoundedJob)
@@ -165,8 +214,7 @@ TEST_F(ExportDatabase, ServiceRejectsWrongInstanceAndPagesOneBoundedJob)
   request.action = Message::Request::POLL;
   request.max_bytes = 128;
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-  while (response.state == Message::Response::RUNNING &&
-    std::chrono::steady_clock::now() < deadline)
+  while (response.state == Message::Response::RUNNING && std::chrono::steady_clock::now() < deadline)
   {
     response = Message::Response();
     service.handle(request, response, true, "instance", path, EXPORT_WORKER_PATH, audits, plans);
@@ -205,8 +253,7 @@ TEST_F(ExportDatabase, BundleIncludesArtifactsAndRejectsUnsafeEntries)
   EXPECT_NE(contents.find("execution"), std::string::npos);
   EXPECT_NE(contents.find("{\"plan\":true}"), std::string::npos);
   std::filesystem::create_symlink(audits / "request.json", audits / "unsafe.json");
-  EXPECT_THROW(fabric::server::experience_export::captureBundle(path, audits, plans),
-    std::runtime_error);
+  EXPECT_THROW(fabric::server::experience_export::captureBundle(path, audits, plans), std::runtime_error);
 }
 
 TEST_F(ExportDatabase, SeparateInstancesRetainIndependentImmutableExports)
@@ -216,32 +263,34 @@ TEST_F(ExportDatabase, SeparateInstancesRetainIndependentImmutableExports)
   Service first_service;
   Service second_service;
   std::ofstream(audits / "request.json") << "{\"version\":\"before\"}";
-  auto start = [&](Service & service, const std::string & instance) {
-      Message::Request request;
-      request.action = Message::Request::START;
-      request.expected_instance_id = instance;
-      Message::Response response;
+  auto start = [&](Service& service, const std::string& instance) {
+    Message::Request request;
+    request.action = Message::Request::START;
+    request.expected_instance_id = instance;
+    Message::Response response;
+    service.handle(request, response, true, instance, path, EXPORT_WORKER_PATH, audits, plans);
+    return response;
+  };
+  auto poll = [&](Service& service, const std::string& instance, const std::string& job) {
+    Message::Request request;
+    request.action = Message::Request::POLL;
+    request.expected_instance_id = instance;
+    request.job_id = job;
+    request.max_bytes = 32768;
+    Message::Response response;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    do
+    {
+      response = Message::Response();
       service.handle(request, response, true, instance, path, EXPORT_WORKER_PATH, audits, plans);
-      return response;
-    };
-  auto poll = [&](Service & service, const std::string & instance, const std::string & job) {
-      Message::Request request;
-      request.action = Message::Request::POLL;
-      request.expected_instance_id = instance;
-      request.job_id = job;
-      request.max_bytes = 32768;
-      Message::Response response;
-      const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-      do{
-        response = Message::Response();
-        service.handle(request, response, true, instance, path, EXPORT_WORKER_PATH, audits, plans);
-        if (!response.success || response.state != Message::Response::RUNNING) {
-          break;
-        }
-        std::this_thread::sleep_for(std::chrono::milliseconds(1));
-      } while (std::chrono::steady_clock::now() < deadline);
-      return response;
-    };
+      if (!response.success || response.state != Message::Response::RUNNING)
+      {
+        break;
+      }
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    } while (std::chrono::steady_clock::now() < deadline);
+    return response;
+  };
 
   const auto first = start(first_service, "first");
   ASSERT_TRUE(first.success) << first.message;
@@ -284,12 +333,12 @@ TEST_F(ExportDatabase, ServiceRejectsConcurrentJobsAndReleasesCancelledWorker)
   ASSERT_TRUE(canceled.success);
   request.action = Message::Request::POLL;
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
-  do{
+  do
+  {
     canceled = Message::Response();
     service.handle(request, canceled, true, "instance", path, EXPORT_WORKER_PATH, audits, plans);
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
-  } while (canceled.state == Message::Response::RUNNING &&
-    std::chrono::steady_clock::now() < deadline);
+  } while (canceled.state == Message::Response::RUNNING && std::chrono::steady_clock::now() < deadline);
   ASSERT_TRUE(canceled.success);
   EXPECT_EQ(canceled.state, Message::Response::FAILED);
   EXPECT_TRUE(canceled.data.empty());

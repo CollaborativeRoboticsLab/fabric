@@ -54,6 +54,7 @@ set(msg_files
 )
 
 set(action_files
+  "action/AnalyzeExperience.action"
   "action/GeneratePlan.action"
 )
 
